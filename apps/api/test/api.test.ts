@@ -634,6 +634,55 @@ describe('goals crud rules', () => {
   });
 });
 
+describe('goal set-aside', () => {
+  it('moves the amount from checking into the goal', async () => {
+    await call('POST', '/reset-demo');
+    const {state: before} = await call('GET', '/me/state');
+    const japan = before.goals.find((g) => g.name === 'Japan trip');
+    const {status, state} = await call('POST', `/goals/${japan?.id}/set-aside`, {
+      amount: 100,
+      source: 'checking',
+    });
+    expect(status).toBe(200);
+    expect(state.goals.find((g) => g.id === japan?.id)?.saved).toBe(960);
+    expect(state.profile.primaryBalance).toBe(5900);
+    expect(state.txns[0]?.label).toBe('Set aside → Japan trip');
+    expect(state.txns[0]?.amount).toBe(-100);
+  });
+
+  it('clamps to what the goal still needs (#80)', async () => {
+    await call('POST', '/reset-demo');
+    const {state: before} = await call('GET', '/me/state');
+    const japan = before.goals.find((g) => g.name === 'Japan trip');
+    // Target 2400, saved 860: only 1540 is still needed.
+    const {state} = await call('POST', `/goals/${japan?.id}/set-aside`, {
+      amount: 5000,
+      source: 'checking',
+    });
+    const goal = state.goals.find((g) => g.id === japan?.id);
+    expect(goal?.saved).toBe(2400);
+    expect(goal?.saved).toBe(goal?.target);
+    expect(state.profile.primaryBalance).toBe(6000 - 1540);
+    expect(state.txns[0]?.label).toBe('Set aside → Japan trip');
+    expect(state.txns[0]?.amount).toBe(-1540);
+  });
+
+  it('moves nothing into a goal that is already fully funded', async () => {
+    await call('POST', '/reset-demo');
+    const {state: before} = await call('GET', '/me/state');
+    const japan = before.goals.find((g) => g.name === 'Japan trip');
+    await call('POST', `/goals/${japan?.id}/set-aside`, {amount: 1540, source: 'checking'});
+    const {state: funded} = await call('GET', '/me/state');
+    const {state} = await call('POST', `/goals/${japan?.id}/set-aside`, {
+      amount: 50,
+      source: 'checking',
+    });
+    expect(state.goals.find((g) => g.id === japan?.id)?.saved).toBe(2400);
+    expect(state.profile.primaryBalance).toBe(funded.profile.primaryBalance);
+    expect(state.txns.length).toBe(funded.txns.length);
+  });
+});
+
 describe('categories rules', () => {
   it('locked category cannot be deleted', async () => {
     const {state} = await call('GET', '/me/state');
