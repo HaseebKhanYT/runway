@@ -34,9 +34,10 @@ pnpm format:check      # Prettier, verifies — this is what CI runs
 `verify` job, so an unformatted file fails the build. Prettier owns `.md` and
 `.yml` as well as TypeScript.
 
-A new `apps/api` test belongs in `test/unit/` if it needs no database, or
-directly in `test/` if it does. The integration config's glob is deliberately
-non-recursive, so a test in any other subdirectory is run by neither config.
+A new `apps/api` test belongs in `test/unit/` if it needs no database.
+Anything else under `test/`, at any depth, runs against Postgres in the
+integration suite. `test/unit/config-coverage.test.ts` fails if a test file is
+claimed by zero or both configs.
 
 ## Branches
 
