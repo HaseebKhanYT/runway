@@ -302,7 +302,7 @@ export function AccountsModal({state}: {state: AppState}) {
                   placeholder="0"
                   value={form.balanceRaw}
                   onChange={(e) =>
-                    setForm({...form, balanceRaw: e.target.value.replace(/[^0-9.\-]/g, '')})
+                    setForm({...form, balanceRaw: e.target.value.replace(/[^0-9.]/g, '')})
                   }
                   onKeyDown={(e) => e.key === 'Enter' && submit()}
                 />

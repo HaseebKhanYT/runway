@@ -646,6 +646,40 @@ describe('categories rules', () => {
   });
 });
 
+describe('cash balances', () => {
+  // Both doors into a cash balance used to store a typed negative (#128).
+  it('refuses a negative primary balance and leaves the stored one alone', async () => {
+    await call('POST', '/reset-demo');
+    const res = await call('PATCH', '/profile', {primaryBalance: -999999});
+    expect(res.status).toBe(400);
+    const {state} = await call('GET', '/me/state');
+    expect(state.profile.primaryBalance).toBe(6000);
+  });
+
+  it('refuses a negative balance on a new or edited account', async () => {
+    await call('POST', '/reset-demo');
+    const created = await call('POST', '/accounts', {name: 'Wallet', type: 'cash', balance: -500});
+    expect(created.status).toBe(400);
+
+    const {state: withWallet} = await call('POST', '/accounts', {
+      name: 'Wallet',
+      type: 'cash',
+      balance: 40,
+    });
+    const wallet = withWallet.accounts.find((a) => a.name === 'Wallet');
+    expect(wallet).toBeDefined();
+    const edited = await call('PATCH', `/accounts/${wallet?.id}`, {
+      name: 'Wallet',
+      type: 'cash',
+      balance: -500,
+    });
+    expect(edited.status).toBe(400);
+
+    const {state} = await call('GET', '/me/state');
+    expect(state.accounts.find((a) => a.id === wallet?.id)?.balance).toBe(40);
+  });
+});
+
 describe('onboarding', () => {
   it('replaces data and stamps onboarded', async () => {
     const nextPay = new Date();
