@@ -198,6 +198,22 @@ describe('payday', () => {
     const paycheck = state.txns.find((t) => t.label === 'Paycheck' && t.off === 0);
     expect(paycheck?.amount).toBe(1700);
   });
+
+  it('funds a necessity before a wish that sorts ahead of it by name', async () => {
+    await call('POST', '/reset-demo');
+    // Isolate the pool: the paycheck is the only cash, and only these two
+    // goals compete for it. Aruba sorts first alphabetically.
+    await prisma.goal.deleteMany({where: {userId: USER}});
+    await prisma.account.updateMany({where: {userId: USER}, data: {balance: 0}});
+    await prisma.profile.update({where: {userId: USER}, data: {primaryBalance: 0}});
+    await call('POST', '/goals', {name: 'Aruba', target: 10000, per: 3000});
+    await call('POST', '/goals', {name: 'Tuition', target: 10000, per: 3000, necessity: true});
+
+    const {state} = await call('POST', '/payday/confirm', {amount: 4000});
+    expect(state.goals.find((g) => g.name === 'Tuition')?.saved).toBe(3000);
+    expect(state.goals.find((g) => g.name === 'Aruba')?.saved).toBe(1000);
+    expect(state.profile.primaryBalance).toBe(0);
+  });
 });
 
 describe('loans and crunch', () => {
