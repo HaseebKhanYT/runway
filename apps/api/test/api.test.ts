@@ -135,6 +135,36 @@ describe('bill pay flows', () => {
     expect(state.cards.find((c) => c.id === cardB?.id)?.balance).toBe(724);
     await call('POST', `/bills/${electric?.id}/unpay`);
   });
+
+  // #114: every write that moves a card balance resets its freshness stamp.
+  const MONTH_AGO = new Date(Date.now() - 31 * 86400000);
+  const isFresh = (iso: string | undefined): boolean =>
+    iso !== undefined && Date.now() - Date.parse(iso) < 60000;
+
+  it("paying and un-paying a card's own bill resets balanceUpdatedAt", async () => {
+    const {state: before} = await call('GET', '/me/state');
+    const cardBill = before.bills.find((b) => b.cardId);
+    const cardId = cardBill?.cardId ?? '';
+    await prisma.card.update({where: {id: cardId}, data: {balanceUpdatedAt: MONTH_AGO}});
+
+    const {state: paid} = await call('POST', `/bills/${cardBill?.id}/pay`, {source: 'checking'});
+    expect(isFresh(paid.cards.find((c) => c.id === cardId)?.balanceUpdatedAt)).toBe(true);
+
+    await prisma.card.update({where: {id: cardId}, data: {balanceUpdatedAt: MONTH_AGO}});
+    const {state: unpaid} = await call('POST', `/bills/${cardBill?.id}/unpay`);
+    expect(isFresh(unpaid.cards.find((c) => c.id === cardId)?.balanceUpdatedAt)).toBe(true);
+  });
+
+  it('un-paying a bill charged to a card resets that card balanceUpdatedAt', async () => {
+    const {state: before} = await call('GET', '/me/state');
+    const electric = before.bills.find((b) => b.name === 'Electric');
+    const cardB = before.cards.find((c) => c.name === 'Card B');
+    await call('POST', `/bills/${electric?.id}/pay`, {source: cardB?.id});
+    await prisma.card.update({where: {id: cardB?.id}, data: {balanceUpdatedAt: MONTH_AGO}});
+
+    const {state} = await call('POST', `/bills/${electric?.id}/unpay`);
+    expect(isFresh(state.cards.find((c) => c.id === cardB?.id)?.balanceUpdatedAt)).toBe(true);
+  });
 });
 
 describe('expenses', () => {

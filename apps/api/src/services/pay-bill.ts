@@ -31,6 +31,7 @@ export async function payBill(userId: string, billId: string, source: string): P
           where: {id: card.id},
           data: {
             balance: {decrement: amount},
+            balanceUpdatedAt: new Date(),
             ...(installments > 0 ? {planMonthsLeft: {decrement: installments}} : {}),
           },
         });
@@ -78,9 +79,12 @@ export async function unpayBill(userId: string, billId: string): Promise<void> {
     if (resolved.kind === 'card' && resolved.id === bill.cardId) return;
 
     if (bill.cardId) {
+      // Stamps "now" rather than restoring the stamp from before the payment:
+      // nothing remembers that value, and every other balance write stamps the
+      // moment it moved the balance (#114).
       await tx.card.updateMany({
         where: {id: bill.cardId, userId},
-        data: {balance: {increment: amount}},
+        data: {balance: {increment: amount}, balanceUpdatedAt: new Date()},
       });
       // Puts the installment back on a plan that is still running. A plan
       // already at zero stays there: nothing distinguishes "this payment
@@ -96,7 +100,7 @@ export async function unpayBill(userId: string, billId: string): Promise<void> {
     if (resolved.kind === 'card' && resolved.id) {
       await tx.card.update({
         where: {id: resolved.id},
-        data: {balance: {decrement: amount}},
+        data: {balance: {decrement: amount}, balanceUpdatedAt: new Date()},
       });
       await syncCardBill(tx, userId, resolved.id);
     } else {
