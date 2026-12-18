@@ -28,11 +28,16 @@ export async function confirmPayday(userId: string, amount: number): Promise<voi
     });
 
     // Goals get funded before anything else, in order, clamped to cash on hand.
+    // Necessities come first so a thin pool's shortfall lands on wishes, never
+    // on a goal the app calls non-negotiable; name only breaks ties (#157).
     let balance =
       Number(profile.primaryBalance) +
       amount +
       (await tx.account.findMany({where: {userId}})).reduce((s, a) => s + Number(a.balance), 0);
-    const goals = await tx.goal.findMany({where: {userId}, orderBy: {name: 'asc'}});
+    const goals = await tx.goal.findMany({
+      where: {userId},
+      orderBy: [{necessity: 'desc'}, {name: 'asc'}],
+    });
     for (const g of goals) {
       if (g.paused) continue;
       const target = Number(g.target);
