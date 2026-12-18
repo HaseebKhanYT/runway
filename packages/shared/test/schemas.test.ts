@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest';
 import {toIsoDate} from '../src/cycles';
-import {onboardingCompleteSchema, profilePatchSchema} from '../src/schemas';
+import {accountUpsertSchema, onboardingCompleteSchema, profilePatchSchema} from '../src/schemas';
 
 /**
  * A payload the onboarding door accepts, so each case varies only the field it
@@ -42,6 +42,29 @@ describe('the paycheck amount', () => {
   it('refuses a negative amount at both doors', () => {
     expect(profilePatchSchema.safeParse({payAmount: -1}).success).toBe(false);
     expect(onboardingCompleteSchema.safeParse(onboarding({pay: -1})).success).toBe(false);
+  });
+});
+
+describe('a cash balance', () => {
+  // Every door into a cash balance must agree with onboarding's, which already
+  // refused negatives while settings and the accounts modal took them (#128).
+  it('refuses a negative at every door', () => {
+    expect(profilePatchSchema.safeParse({primaryBalance: -999999}).success).toBe(false);
+    expect(
+      accountUpsertSchema.safeParse({name: 'Wallet', type: 'cash', balance: -500}).success,
+    ).toBe(false);
+    expect(onboardingCompleteSchema.safeParse(onboarding({balance: -1})).success).toBe(false);
+  });
+
+  it('still accepts zero and positive balances', () => {
+    expect(profilePatchSchema.safeParse({primaryBalance: 0}).success).toBe(true);
+    expect(profilePatchSchema.safeParse({primaryBalance: 6000}).success).toBe(true);
+    expect(accountUpsertSchema.safeParse({name: 'Wallet', type: 'cash', balance: 0}).success).toBe(
+      true,
+    );
+    expect(
+      accountUpsertSchema.safeParse({name: 'Wallet', type: 'cash', balance: 120.5}).success,
+    ).toBe(true);
   });
 });
 
