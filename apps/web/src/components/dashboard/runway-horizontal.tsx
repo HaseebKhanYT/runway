@@ -5,7 +5,7 @@ import Link from 'next/link';
 import {useRef, useState} from 'react';
 import {railEmptyState} from '../../lib/empty-states';
 import {formatShortDate, formatMoney} from '../../lib/format';
-import {billNodeLabel, layoutTimeline, paydayNodeLabel} from '../../lib/timeline';
+import {billNodeLabel, LABEL_BOX_WIDTH, layoutTimeline, paydayNodeLabel} from '../../lib/timeline';
 import type {ViewModel} from '../../lib/view-model';
 import {useModals} from '../modals/modal-context';
 
@@ -16,7 +16,7 @@ export function RunwayHorizontal({state, vm}: {state: AppState; vm: ViewModel}) 
   const [fading, setFading] = useState<Set<string>>(new Set());
   const fadeTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
-  const {nodes} = layoutTimeline(state.bills, vm.runway.daysToPayday, today, fading);
+  const {nodes, railWidth} = layoutTimeline(state.bills, vm.runway.daysToPayday, today, fading);
   // Payday is always laid out, so a rail of nothing but payday is an empty one.
   const empty = nodes.every((n) => n.payday) ? railEmptyState(state.bills) : null;
 
@@ -39,7 +39,7 @@ export function RunwayHorizontal({state, vm}: {state: AppState; vm: ViewModel}) 
         overflowX: 'auto',
       }}
     >
-      <div style={{position: 'relative', height: 224, minWidth: 920}}>
+      <div style={{position: 'relative', height: 224, minWidth: railWidth}}>
         <div
           style={{
             position: 'absolute',
@@ -181,7 +181,7 @@ export function RunwayHorizontal({state, vm}: {state: AppState; vm: ViewModel}) 
                   : {}),
               }}
             >
-              <div style={{width: 100, textAlign: 'center'}}>
+              <div style={{width: LABEL_BOX_WIDTH, textAlign: 'center'}}>
                 <div
                   style={{
                     fontSize: 12.5,
