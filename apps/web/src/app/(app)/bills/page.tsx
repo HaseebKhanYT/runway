@@ -53,6 +53,11 @@ interface BillForm {
   payFrom: string;
 }
 
+/** A card payment bill is owned by its card, so it is not editable here. */
+function canEditBill(bill: Bill) {
+  return bill.kind !== 'debt';
+}
+
 function BillRow({
   bill,
   state,
@@ -79,7 +84,7 @@ function BillRow({
   // Edit is withheld from every debt bill, Delete from a card's payment bill —
   // which leaves that row with nothing to reveal, so it must not move at all.
   const swipeMax =
-    SWIPE_ACTION_WIDTH * [bill.kind !== 'debt', canDeleteBill(bill)].filter(Boolean).length;
+    SWIPE_ACTION_WIDTH * [canEditBill(bill), canDeleteBill(bill)].filter(Boolean).length;
   const today = new Date();
 
   const toggle = () => {
@@ -120,7 +125,7 @@ function BillRow({
             justifyContent: 'flex-end',
           }}
         >
-          {bill.kind !== 'debt' && (
+          {canEditBill(bill) && (
             <button
               onClick={() => {
                 setTx(0);
@@ -239,6 +244,16 @@ function BillRow({
         <span className="tnum" style={{fontSize: 15, fontWeight: 650}}>
           {formatMoney(bill.amount)}
         </span>
+        {canEditBill(bill) && (
+          <button
+            className={ui.textBtn}
+            onClick={onEdit}
+            aria-label={`Edit ${bill.name}`}
+            style={{flex: 'none'}}
+          >
+            Edit
+          </button>
+        )}
         {!isMobile && canDeleteBill(bill) && (
           <button
             onClick={() => remove.mutate()}
