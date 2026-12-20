@@ -188,16 +188,17 @@ without provisioning a database. Vitest 2.1.9 predates `projects`, so the split
 is carried by separate config files, and the partition lives entirely in their
 include globs:
 
-| Config                                  | Glob                     |                   |
-| --------------------------------------- | ------------------------ | ----------------- |
-| `packages/shared/vitest.config.ts`      | `test/**/*.test.ts`      | recursive         |
-| `apps/web/vitest.config.ts`             | `test/**/*.test.ts`      | recursive         |
-| `apps/api/vitest.unit.config.ts`        | `test/unit/**/*.test.ts` | recursive         |
-| `apps/api/vitest.integration.config.ts` | `test/*.test.ts`         | **not** recursive |
+| Config                                  | Glob                     |                                    |
+| --------------------------------------- | ------------------------ | ---------------------------------- |
+| `packages/shared/vitest.config.ts`      | `test/**/*.test.ts`      | recursive                          |
+| `apps/web/vitest.config.ts`             | `test/**/*.test.ts`      | recursive                          |
+| `apps/api/vitest.unit.config.ts`        | `test/unit/**/*.test.ts` | recursive                          |
+| `apps/api/vitest.integration.config.ts` | `test/**/*.test.ts`      | recursive, excludes `test/unit/**` |
 
-The non-recursive integration glob is what keeps `test/unit/` out of it. A new
-`apps/api` test therefore belongs in `test/unit/` (no database) or directly in
-`test/` (database) — a subdirectory other than `unit/` is run by neither.
+The two `apps/api` globs are jointly exhaustive: a test in `test/unit/` is
+DB-free, and every other test under `test/`, at any depth, runs against
+Postgres. `apps/api/test/unit/config-coverage.test.ts` walks `test/` and fails
+if any file is claimed by zero configs or by both.
 
 All four configs pin `TZ: 'UTC'`, because several modules read local date
 parts. `apps/api/test/unit/dates.test.ts` opens with a tripwire asserting the

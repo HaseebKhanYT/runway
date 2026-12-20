@@ -1,9 +1,13 @@
-import {defineConfig} from 'vitest/config';
+import {configDefaults, defineConfig} from 'vitest/config';
 
 export default defineConfig({
   test: {
-    // Deliberately NOT recursive: matches test/api.test.ts and skips test/unit/.
-    include: ['test/*.test.ts'],
+    // Recursive, minus test/unit/. Together with vitest.unit.config.ts this
+    // claims every test file under test/ exactly once, so a test placed in a
+    // new subdirectory runs against Postgres instead of silently not running
+    // (#110). test/unit/config-coverage.test.ts enforces the partition.
+    include: ['test/**/*.test.ts'],
+    exclude: [...configDefaults.exclude, 'test/unit/**'],
     // One shared Postgres schema, and wipeUser() does a blanket deleteMany —
     // concurrent files would delete each other's rows.
     fileParallelism: false,
