@@ -185,7 +185,7 @@ export default function SettingsPage() {
                 setBalanceProblem(null);
               }}
               onBlur={() =>
-                commitMoney(balanceRaw, 'primaryBalance', true, setBalanceRaw, setBalanceProblem)
+                commitMoney(balanceRaw, 'primaryBalance', false, setBalanceRaw, setBalanceProblem)
               }
             />
           </div>,

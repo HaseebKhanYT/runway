@@ -22,9 +22,9 @@ const MONEY = /^-?(?:\d+\.?\d*|\.\d+)$/;
 /**
  * What the user left in a money field at commit time.
  *
- * `allowNegative` defaults to true because a checking balance can legitimately
- * be overdrawn; fields the API refuses negatives for (`payAmount`) pass false
- * and get their own message, so the user is told which rule they broke.
+ * `allowNegative` defaults to true; fields the API refuses negatives for
+ * (`payAmount`, `primaryBalance` since #128) pass false and get their own
+ * message, so the user is told which rule they broke.
  */
 export function parseMoneyInput(raw: string, opts: {allowNegative?: boolean} = {}): MoneyInput {
   const trimmed = raw.trim();

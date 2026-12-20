@@ -30,7 +30,13 @@ export const profilePatchSchema = z
     nextPay: isoDate.nullable(),
     payAmount: money.nonnegative(),
     primaryName: z.string().max(120),
-    primaryBalance: money,
+    /**
+     * Nonnegative, matching `onboardingCompleteSchema.balance` and
+     * `accountUpsertSchema.balance`. This door into the column used to take
+     * any finite number while its twin refused negatives — the asymmetry #85
+     * fixed for `payAmount` and left here (#128).
+     */
+    primaryBalance: money.nonnegative(),
     primaryLogo: z.string().max(300).nullable(),
     notifBills: z.boolean(),
     notifWeekly: z.boolean(),
@@ -40,7 +46,8 @@ export const profilePatchSchema = z
 export const accountUpsertSchema = z.object({
   name: z.string().min(1).max(120),
   type: z.enum(['checking', 'cash', 'savings']),
-  balance: money,
+  /** Nonnegative, like every other balance the user can type (#128). */
+  balance: money.nonnegative(),
   logo: z.string().max(300).nullable().optional(),
 });
 
