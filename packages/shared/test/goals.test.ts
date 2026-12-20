@@ -64,6 +64,18 @@ describe('goalPerPaycheck', () => {
   });
 });
 
+describe('goalChecks', () => {
+  it('divides by the cycle length the cadence actually has', () => {
+    // 280 days out -> semimonthly is a 15-day cycle: floor(280/15) = 18, not
+    // the 20 that treating it as biweekly gives. Weekly floor(280/7) = 40,
+    // monthly floor(280/30) = 9.
+    const goal = makeGoal({target: 2400, saved: 860, per: 85, due: '2027-04-22'});
+    expect(goalChecks(goal, 'semimonthly', TODAY)).toBe(18);
+    expect(goalChecks(goal, 'weekly', TODAY)).toBe(40);
+    expect(goalChecks(goal, 'monthly', TODAY)).toBe(9);
+  });
+});
+
 describe('goalPerMonth', () => {
   it('converts cadence per to monthly when no due date', () => {
     // ceil(40 * 30.44/14) = ceil(86.97) = 87
@@ -127,6 +139,29 @@ describe('goalBarSplit', () => {
   it('splits financed vs paycheck portions', () => {
     const goal = makeGoal({target: 1000, saved: 500, financed: 300});
     expect(goalBarSplit(goal)).toEqual({finPct: 30, payPct: 20});
+  });
+
+  it('splits what is saved when there is no target to divide by', () => {
+    // Dividing by zero made finPct Infinity, which clamped to a wholly
+    // financed bar under a card reading "$300.00 set aside from paychecks".
+    expect(goalBarSplit(makeGoal({target: 0, saved: 500, financed: 200}))).toEqual({
+      finPct: 40,
+      payPct: 60,
+    });
+  });
+
+  it('treats a negative target the same as none at all', () => {
+    expect(goalBarSplit(makeGoal({target: -100, saved: 500, financed: 200}))).toEqual({
+      finPct: 40,
+      payPct: 60,
+    });
+  });
+
+  it('draws nothing for a goal with neither a target nor savings', () => {
+    expect(goalBarSplit(makeGoal({target: 0, saved: 0, financed: 0}))).toEqual({
+      finPct: 0,
+      payPct: 0,
+    });
   });
 });
 

@@ -2,8 +2,11 @@
 
 import {useUser} from '@clerk/nextjs';
 import {maxDaysToPayday, nextPayProblem, toIsoDate, type Cadence} from '@runway/shared';
+import {parseAprInput} from '../../lib/apr-input';
 import {CADENCE_LABELS, CADENCE_OPTIONS, formatMoney, ordinalSuffix} from '../../lib/format';
 import {useState} from 'react';
+import {onboardingBalance, onboardingPaycheck} from '../../lib/onboarding-money';
+import {describeOnboardingFailure} from '../../lib/onboarding-submit';
 import {useFlow} from '../../lib/queries';
 import {BrandMark} from '../brand/brand-mark';
 import ui from '../ui/ui.module.css';
@@ -41,12 +44,24 @@ interface ObCard {
   apr: number;
 }
 
+/**
+ * Stable ids, because the message element is always in the DOM: the input
+ * points at it with `aria-describedby` only while it has something to say.
+ */
+const BALANCE_PROBLEM_ID = 'onboarding-balance-problem';
+const PAY_PROBLEM_ID = 'onboarding-pay-problem';
+
+/** Matches the font size of the hint line each of these two steps already has. */
+const problemStyle = {fontSize: 12, color: 'var(--danger)', lineHeight: 1.45};
+
 /** Six-step first-run flow (catalog §1.9). `onExit` present = launched from Settings. */
 export function Onboarding({onExit}: {onExit?: () => void}) {
   const {user} = useUser();
   const [step, setStep] = useState(0);
   const [balanceRaw, setBalanceRaw] = useState('');
+  const [balanceProblem, setBalanceProblem] = useState<string | null>(null);
   const [payRaw, setPayRaw] = useState('');
+  const [payProblem, setPayProblem] = useState<string | null>(null);
   const [cadence, setCadence] = useState<Cadence>('biweekly');
   const [nextPay, setNextPay] = useState('');
   const [bills, setBills] = useState<ObBill[]>([]);
@@ -60,11 +75,17 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
   const [cardAprRaw, setCardAprRaw] = useState('');
   const [pickedCats, setPickedCats] = useState<Set<string>>(new Set(['eat', 'gro', 'tra']));
 
+  // `parseFloat` was reading a valid prefix and discarding the rest, so a
+  // typeable `1.2.3` became 1.2 in the gate and again in the payload (#57).
+  const balanceAmount = onboardingBalance(balanceRaw);
+  const payAmount = onboardingPaycheck(payRaw);
+
   const complete = useFlow<void>(() => ({
     path: '/onboarding/complete',
     json: {
-      balance: parseFloat(balanceRaw) || 0,
-      pay: parseFloat(payRaw) || 0,
+      // The value that was judged, not a second parse of the same string.
+      balance: balanceAmount.status === 'ok' ? balanceAmount.value : 0,
+      pay: payAmount.status === 'ok' ? payAmount.value : 0,
       cadence,
       nextPay,
       name: user?.fullName ?? undefined,
@@ -78,8 +99,6 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
     },
   }));
 
-  const balance = parseFloat(balanceRaw);
-  const pay = parseFloat(payRaw) || 0;
   const billsSum = bills.reduce((s, b) => s + b.amount, 0);
   const cardsOwed = cards.reduce((s, c) => s + c.balance, 0);
 
@@ -96,9 +115,10 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
   const addCard = () => {
     const owe = parseFloat(cardOweRaw) || 0;
     const limit = parseFloat(cardLimitRaw) || 0;
-    const apr = parseFloat(cardAprRaw) || 0;
-    if (!cardName.trim() || limit <= 0) return;
-    setCards([...cards, {name: cardName.trim(), balance: owe, limit, apr}]);
+    // Guarded here and not only on the button: the APR input adds on Enter,
+    // which a disabled button would not stop (#59).
+    if (!cardName.trim() || limit <= 0 || aprInput.status === 'invalid') return;
+    setCards([...cards, {name: cardName.trim(), balance: owe, limit, apr: aprInput.value}]);
     setCardName('');
     setCardOweRaw('');
     setCardLimitRaw('');
@@ -126,6 +146,31 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
     : nextPay
       ? `${CADENCE_LABELS[cadence]} · next on ${new Date(nextPay + 'T00:00:00').toLocaleDateString('en-US', {weekday: 'short', month: 'short', day: 'numeric'})}. On payday the app asks whether it landed.`
       : 'Pick the date your next paycheck lands so Runway can count down to it.';
+  // Step 4's APR rides in the same request and is capped by the same schema.
+  const aprInput = parseAprInput(cardAprRaw);
+
+  // A blank field leaves Next disabled, exactly as before. Text that cannot be
+  // read as an amount now says so instead of advancing on a truncated number.
+  const leaveBalance = () => {
+    if (balanceAmount.status === 'problem') {
+      setBalanceProblem(balanceAmount.message);
+      return;
+    }
+    if (balanceAmount.status === 'ok') setStep(2);
+  };
+
+  const leavePay = () => {
+    if (payAmount.status === 'problem') {
+      setPayProblem(payAmount.message);
+      return;
+    }
+    if (payAmount.status === 'ok' && nextPay && !payDateProblem) setStep(3);
+  };
+
+  // Nothing else reads the completion mutation's failure: `useFlow`'s `onError`
+  // only rolls back an optimistic patch, and this call site passes none, so
+  // every refusal was silent until it was rendered here (#54).
+  const submitFailure = complete.isError ? describeOnboardingFailure(complete.error) : null;
 
   const stepCard = (heading: string, sub: string, body: React.ReactNode) => (
     <div
@@ -142,7 +187,12 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
     >
       <div style={{display: 'flex', alignItems: 'center', gap: 12}}>
         <button
-          onClick={() => setStep(step - 1)}
+          onClick={() => {
+            // A refusal the user has gone back to fix must not still be sitting
+            // under the button when they return to step 5.
+            complete.reset();
+            setStep(step - 1);
+          }}
           aria-label="Back"
           style={{
             width: 30,
@@ -189,35 +239,45 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
     onChange: (v: string) => void,
     placeholder: string,
     onEnter: () => void,
+    problem: string | null,
+    problemId: string,
   ) => (
-    <div
-      style={{
-        display: 'flex',
-        alignItems: 'baseline',
-        gap: 8,
-        borderBottom: '2px solid var(--ink)',
-        paddingBottom: 8,
-      }}
-    >
-      <span style={{fontSize: 22, fontWeight: 600, color: 'var(--muted)'}}>$</span>
-      <input
-        autoFocus
-        inputMode="decimal"
-        placeholder={placeholder}
-        value={value}
-        onChange={(e) => onChange(e.target.value.replace(/[^0-9.]/g, ''))}
-        onKeyDown={(e) => e.key === 'Enter' && onEnter()}
-        className="tnum"
+    <div>
+      <div
         style={{
-          fontSize: 30,
-          fontWeight: 700,
-          border: 'none',
-          outline: 'none',
-          background: 'transparent',
-          width: '100%',
-          color: 'var(--ink)',
+          display: 'flex',
+          alignItems: 'baseline',
+          gap: 8,
+          borderBottom: '2px solid var(--ink)',
+          paddingBottom: 8,
         }}
-      />
+      >
+        <span style={{fontSize: 22, fontWeight: 600, color: 'var(--muted)'}}>$</span>
+        <input
+          autoFocus
+          inputMode="decimal"
+          placeholder={placeholder}
+          value={value}
+          aria-invalid={problem ? true : undefined}
+          aria-describedby={problem ? problemId : undefined}
+          onChange={(e) => onChange(e.target.value.replace(/[^0-9.]/g, ''))}
+          onKeyDown={(e) => e.key === 'Enter' && onEnter()}
+          className="tnum"
+          style={{
+            fontSize: 30,
+            fontWeight: 700,
+            border: 'none',
+            outline: 'none',
+            background: 'transparent',
+            width: '100%',
+            color: 'var(--ink)',
+          }}
+        />
+      </div>
+      {/* Always mounted, so the text arriving is what gets announced. */}
+      <div id={problemId} role="alert" style={{...problemStyle, marginTop: problem ? 8 : 0}}>
+        {problem ?? ''}
+      </div>
     </div>
   );
 
@@ -229,7 +289,7 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
         background: 'var(--bg)',
         zIndex: 70,
         display: 'flex',
-        alignItems: 'center',
+        alignItems: 'flex-start',
         justifyContent: 'center',
         padding: 24,
         overflowY: 'auto',
@@ -242,6 +302,8 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
           flexDirection: 'column',
           alignItems: 'center',
           gap: 16,
+          marginTop: 'auto',
+          marginBottom: 'auto',
           animation: 'fadeUp .25s ease-out',
         }}
       >
@@ -285,16 +347,24 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
             "What's in your account right now?",
             '',
             <>
-              {bigMoneyInput(balanceRaw, setBalanceRaw, '6,000', () => {
-                if (balance >= 0) setStep(2);
-              })}
+              {bigMoneyInput(
+                balanceRaw,
+                (v) => {
+                  setBalanceRaw(v);
+                  setBalanceProblem(null);
+                },
+                '6,000',
+                leaveBalance,
+                balanceProblem,
+                BALANCE_PROBLEM_ID,
+              )}
               <div style={{fontSize: 12, color: 'var(--muted)'}}>
                 Check your bank app. Close is fine, you can fix it later.
               </div>
               <button
                 className={ui.btnPrimary}
-                disabled={!(balance >= 0)}
-                onClick={() => setStep(2)}
+                disabled={balanceAmount.status === 'blank'}
+                onClick={leaveBalance}
               >
                 Next
               </button>
@@ -306,9 +376,17 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
             "What's your paycheck?",
             'Your take-home pay after taxes. This sets how long your runway lasts.',
             <>
-              {bigMoneyInput(payRaw, setPayRaw, '1,700', () => {
-                if (pay > 0 && nextPay && !payDateProblem) setStep(3);
-              })}
+              {bigMoneyInput(
+                payRaw,
+                (v) => {
+                  setPayRaw(v);
+                  setPayProblem(null);
+                },
+                '1,700',
+                leavePay,
+                payProblem,
+                PAY_PROBLEM_ID,
+              )}
               <div>
                 <div className={ui.label}>HOW OFTEN</div>
                 <div style={{display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 7}}>
@@ -347,8 +425,8 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
               </div>
               <button
                 className={ui.btnPrimary}
-                disabled={!(pay > 0) || !nextPay || payDateProblem !== null}
-                onClick={() => setStep(3)}
+                disabled={payAmount.status === 'blank' || !nextPay || payDateProblem !== null}
+                onClick={leavePay}
               >
                 Next
               </button>
@@ -392,10 +470,10 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
                   ))}
                 </div>
               )}
-              <div style={{display: 'flex', gap: 6}}>
+              <div style={{display: 'flex', gap: 6, flexWrap: 'wrap'}}>
                 <input
                   className={ui.input}
-                  style={{flex: 2}}
+                  style={{flex: '2 1 120px'}}
                   placeholder="Rent, electric…"
                   value={billName}
                   onChange={(e) => setBillName(e.target.value)}
@@ -403,7 +481,7 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
                 />
                 <input
                   className={`${ui.input} tnum`}
-                  style={{flex: 1}}
+                  style={{flex: '1 1 70px'}}
                   inputMode="decimal"
                   placeholder="950"
                   value={billAmountRaw}
@@ -412,7 +490,7 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
                 />
                 <input
                   className={`${ui.input} tnum`}
-                  style={{flex: 1}}
+                  style={{flex: '1 1 70px'}}
                   inputMode="numeric"
                   placeholder="due 15"
                   value={billDueRaw}
@@ -516,15 +594,27 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
                   inputMode="decimal"
                   placeholder="APR %"
                   value={cardAprRaw}
+                  aria-invalid={aprInput.status === 'invalid'}
                   onChange={(e) => setCardAprRaw(e.target.value.replace(/[^0-9.]/g, ''))}
                   onKeyDown={(e) => e.key === 'Enter' && addCard()}
                 />
-                <button className={ui.btnGhost} onClick={addCard}>
+                <button
+                  className={ui.btnGhost}
+                  disabled={aprInput.status === 'invalid'}
+                  onClick={addCard}
+                >
                   Add
                 </button>
               </div>
-              <div style={{fontSize: 11.5, color: 'var(--muted)'}}>
-                Rough numbers are fine — you can fine-tune APR and due dates later.
+              <div
+                style={{
+                  fontSize: 11.5,
+                  color: aprInput.status === 'invalid' ? 'var(--danger)' : 'var(--muted)',
+                }}
+              >
+                {aprInput.status === 'invalid'
+                  ? aprInput.message
+                  : 'Rough numbers are fine — you can fine-tune APR and due dates later.'}
               </div>
               <button className={ui.btnPrimary} onClick={() => setStep(5)}>
                 {cards.length > 0
@@ -563,12 +653,24 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
                 disabled={pickedCats.size === 0 || complete.isPending}
                 onClick={() => complete.mutate(undefined, {onSuccess: onExit})}
               >
-                {pickedCats.size === 0 ? 'Pick at least one' : 'Show me my number'}
+                {complete.isPending
+                  ? 'Working out your number…'
+                  : pickedCats.size === 0
+                    ? 'Pick at least one'
+                    : 'Show me my number'}
               </button>
+              {submitFailure && (
+                <div role="alert" style={{fontSize: 12, color: 'var(--danger)', lineHeight: 1.45}}>
+                  <div style={{fontWeight: 650}}>{submitFailure.headline}</div>
+                  <div>{submitFailure.detail}</div>
+                </div>
+              )}
             </>,
           )}
 
-        <div style={{fontSize: 12, color: 'var(--muted-2)'}}>Everything stays on this device.</div>
+        <div style={{fontSize: 12, color: 'var(--muted-2)'}}>
+          Your answers are saved to your Runway account.
+        </div>
         {onExit && (
           <button
             style={{
