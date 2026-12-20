@@ -6,6 +6,7 @@ import {parseAprInput} from '../../lib/apr-input';
 import {CADENCE_LABELS, CADENCE_OPTIONS, formatMoney, ordinalSuffix} from '../../lib/format';
 import {useState} from 'react';
 import {onboardingBalance, onboardingPaycheck} from '../../lib/onboarding-money';
+import {billRowProblem, cardRowProblem, type RowProblem} from '../../lib/onboarding-rows';
 import {describeOnboardingFailure} from '../../lib/onboarding-submit';
 import {useFlow} from '../../lib/queries';
 import {BrandMark} from '../brand/brand-mark';
@@ -45,14 +46,19 @@ interface ObCard {
 }
 
 /**
- * Stable ids, because the message element is always in the DOM: the input
+ * Stable ids, because the message element is always in the DOM: an input
  * points at it with `aria-describedby` only while it has something to say.
  */
 const BALANCE_PROBLEM_ID = 'onboarding-balance-problem';
 const PAY_PROBLEM_ID = 'onboarding-pay-problem';
+const BILL_PROBLEM_ID = 'onboarding-bill-problem';
+const CARD_PROBLEM_ID = 'onboarding-card-problem';
 
-/** Matches the font size of the hint line each of these two steps already has. */
+/** Matches the font size of the hint line each of the balance and pay steps already has. */
 const problemStyle = {fontSize: 12, color: 'var(--danger)', lineHeight: 1.45};
+
+/** The bill and card rows sit over an 11.5px hint, so their messages match it. */
+const rowProblemStyle = {fontSize: 11.5, color: 'var(--danger)', lineHeight: 1.45};
 
 /** Six-step first-run flow (catalog §1.9). `onExit` present = launched from Settings. */
 export function Onboarding({onExit}: {onExit?: () => void}) {
@@ -68,11 +74,13 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
   const [billName, setBillName] = useState('');
   const [billAmountRaw, setBillAmountRaw] = useState('');
   const [billDueRaw, setBillDueRaw] = useState('');
+  const [billProblem, setBillProblem] = useState<RowProblem | null>(null);
   const [cards, setCards] = useState<ObCard[]>([]);
   const [cardName, setCardName] = useState('');
   const [cardOweRaw, setCardOweRaw] = useState('');
   const [cardLimitRaw, setCardLimitRaw] = useState('');
   const [cardAprRaw, setCardAprRaw] = useState('');
+  const [cardProblem, setCardProblem] = useState<RowProblem | null>(null);
   const [pickedCats, setPickedCats] = useState<Set<string>>(new Set(['eat', 'gro', 'tra']));
 
   // `parseFloat` was reading a valid prefix and discarding the rest, so a
@@ -102,10 +110,17 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
   const billsSum = bills.reduce((s, b) => s + b.amount, 0);
   const cardsOwed = cards.reduce((s, c) => s + c.balance, 0);
 
+  // A refusal used to be a bare `return`, so a row with a field missing just
+  // did not appear and nothing said why (#58). Name the field instead.
   const addBill = () => {
+    const problem = billRowProblem(billName, billAmountRaw);
+    if (problem) {
+      setBillProblem(problem);
+      return;
+    }
+    setBillProblem(null);
     const amount = parseFloat(billAmountRaw) || 0;
     const dueDay = Math.min(31, Math.max(1, parseInt(billDueRaw, 10) || 1));
-    if (!billName.trim() || amount <= 0) return;
     setBills([...bills, {name: billName.trim(), amount, dueDay, kind: 'survival'}]);
     setBillName('');
     setBillAmountRaw('');
@@ -113,11 +128,17 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
   };
 
   const addCard = () => {
+    const problem = cardRowProblem(cardName, cardLimitRaw);
+    if (problem) {
+      setCardProblem(problem);
+      return;
+    }
+    setCardProblem(null);
     const owe = parseFloat(cardOweRaw) || 0;
     const limit = parseFloat(cardLimitRaw) || 0;
     // Guarded here and not only on the button: the APR input adds on Enter,
     // which a disabled button would not stop (#59).
-    if (!cardName.trim() || limit <= 0 || aprInput.status === 'invalid') return;
+    if (aprInput.status === 'invalid') return;
     setCards([...cards, {name: cardName.trim(), balance: owe, limit, apr: aprInput.value}]);
     setCardName('');
     setCardOweRaw('');
@@ -470,36 +491,59 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
                   ))}
                 </div>
               )}
-              <div style={{display: 'flex', gap: 6, flexWrap: 'wrap'}}>
-                <input
-                  className={ui.input}
-                  style={{flex: '2 1 120px'}}
-                  placeholder="Rent, electric…"
-                  value={billName}
-                  onChange={(e) => setBillName(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && addBill()}
-                />
-                <input
-                  className={`${ui.input} tnum`}
-                  style={{flex: '1 1 70px'}}
-                  inputMode="decimal"
-                  placeholder="950"
-                  value={billAmountRaw}
-                  onChange={(e) => setBillAmountRaw(e.target.value.replace(/[^0-9.]/g, ''))}
-                  onKeyDown={(e) => e.key === 'Enter' && addBill()}
-                />
-                <input
-                  className={`${ui.input} tnum`}
-                  style={{flex: '1 1 70px'}}
-                  inputMode="numeric"
-                  placeholder="due 15"
-                  value={billDueRaw}
-                  onChange={(e) => setBillDueRaw(e.target.value.replace(/[^0-9]/g, ''))}
-                  onKeyDown={(e) => e.key === 'Enter' && addBill()}
-                />
-                <button className={ui.btnGhost} onClick={addBill}>
-                  Add
-                </button>
+              <div>
+                <div style={{display: 'flex', gap: 6, flexWrap: 'wrap'}}>
+                  <input
+                    className={ui.input}
+                    style={{flex: '2 1 120px'}}
+                    placeholder="Rent, electric…"
+                    value={billName}
+                    aria-invalid={billProblem?.field === 'name'}
+                    aria-describedby={billProblem?.field === 'name' ? BILL_PROBLEM_ID : undefined}
+                    onChange={(e) => {
+                      setBillName(e.target.value);
+                      setBillProblem(null);
+                    }}
+                    onKeyDown={(e) => e.key === 'Enter' && addBill()}
+                  />
+                  <input
+                    className={`${ui.input} tnum`}
+                    style={{flex: '1 1 70px'}}
+                    inputMode="decimal"
+                    placeholder="950"
+                    value={billAmountRaw}
+                    aria-invalid={billProblem?.field === 'amount'}
+                    aria-describedby={billProblem?.field === 'amount' ? BILL_PROBLEM_ID : undefined}
+                    onChange={(e) => {
+                      setBillAmountRaw(e.target.value.replace(/[^0-9.]/g, ''));
+                      setBillProblem(null);
+                    }}
+                    onKeyDown={(e) => e.key === 'Enter' && addBill()}
+                  />
+                  <input
+                    className={`${ui.input} tnum`}
+                    style={{flex: '1 1 70px'}}
+                    inputMode="numeric"
+                    placeholder="due 15"
+                    value={billDueRaw}
+                    onChange={(e) => {
+                      setBillDueRaw(e.target.value.replace(/[^0-9]/g, ''));
+                      setBillProblem(null);
+                    }}
+                    onKeyDown={(e) => e.key === 'Enter' && addBill()}
+                  />
+                  <button className={ui.btnGhost} onClick={addBill}>
+                    Add
+                  </button>
+                </div>
+                {/* Always mounted, so the text arriving is what gets announced. */}
+                <div
+                  id={BILL_PROBLEM_ID}
+                  role="alert"
+                  style={{...rowProblemStyle, marginTop: billProblem ? 6 : 0}}
+                >
+                  {billProblem?.message ?? ''}
+                </div>
               </div>
               <div>
                 <div className={ui.label}>ONE-TAP SUBSCRIPTIONS</div>
@@ -569,7 +613,12 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
                   style={{flex: '2 1 120px'}}
                   placeholder="Card nickname…"
                   value={cardName}
-                  onChange={(e) => setCardName(e.target.value)}
+                  aria-invalid={cardProblem?.field === 'name'}
+                  aria-describedby={cardProblem?.field === 'name' ? CARD_PROBLEM_ID : undefined}
+                  onChange={(e) => {
+                    setCardName(e.target.value);
+                    setCardProblem(null);
+                  }}
                   onKeyDown={(e) => e.key === 'Enter' && addCard()}
                 />
                 <input
@@ -578,7 +627,11 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
                   inputMode="decimal"
                   placeholder="owe"
                   value={cardOweRaw}
-                  onChange={(e) => setCardOweRaw(e.target.value.replace(/[^0-9.]/g, ''))}
+                  onChange={(e) => {
+                    setCardOweRaw(e.target.value.replace(/[^0-9.]/g, ''));
+                    setCardProblem(null);
+                  }}
+                  onKeyDown={(e) => e.key === 'Enter' && addCard()}
                 />
                 <input
                   className={`${ui.input} tnum`}
@@ -586,7 +639,13 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
                   inputMode="decimal"
                   placeholder="limit"
                   value={cardLimitRaw}
-                  onChange={(e) => setCardLimitRaw(e.target.value.replace(/[^0-9.]/g, ''))}
+                  aria-invalid={cardProblem?.field === 'limit'}
+                  aria-describedby={cardProblem?.field === 'limit' ? CARD_PROBLEM_ID : undefined}
+                  onChange={(e) => {
+                    setCardLimitRaw(e.target.value.replace(/[^0-9.]/g, ''));
+                    setCardProblem(null);
+                  }}
+                  onKeyDown={(e) => e.key === 'Enter' && addCard()}
                 />
                 <input
                   className={`${ui.input} tnum`}
@@ -595,7 +654,10 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
                   placeholder="APR %"
                   value={cardAprRaw}
                   aria-invalid={aprInput.status === 'invalid'}
-                  onChange={(e) => setCardAprRaw(e.target.value.replace(/[^0-9.]/g, ''))}
+                  onChange={(e) => {
+                    setCardAprRaw(e.target.value.replace(/[^0-9.]/g, ''));
+                    setCardProblem(null);
+                  }}
                   onKeyDown={(e) => e.key === 'Enter' && addCard()}
                 />
                 <button
@@ -606,15 +668,26 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
                   Add
                 </button>
               </div>
-              <div
-                style={{
-                  fontSize: 11.5,
-                  color: aprInput.status === 'invalid' ? 'var(--danger)' : 'var(--muted)',
-                }}
-              >
-                {aprInput.status === 'invalid'
-                  ? aprInput.message
-                  : 'Rough numbers are fine — you can fine-tune APR and due dates later.'}
+              <div>
+                <div
+                  style={{
+                    fontSize: 11.5,
+                    color: aprInput.status === 'invalid' ? 'var(--danger)' : 'var(--muted)',
+                  }}
+                >
+                  {aprInput.status === 'invalid'
+                    ? aprInput.message
+                    : 'Rough numbers are fine — you can fine-tune APR and due dates later.'}
+                </div>
+                {/* Its own node, not the hint's: an alert that starts out
+                    holding the hint would announce the hint. */}
+                <div
+                  id={CARD_PROBLEM_ID}
+                  role="alert"
+                  style={{...rowProblemStyle, marginTop: cardProblem ? 4 : 0}}
+                >
+                  {cardProblem?.message ?? ''}
+                </div>
               </div>
               <button className={ui.btnPrimary} onClick={() => setStep(5)}>
                 {cards.length > 0
