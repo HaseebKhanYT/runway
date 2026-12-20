@@ -21,6 +21,7 @@ function emptyForm(): CardForm {
     aprRaw: '',
     limitRaw: '',
     balanceRaw: '',
+    balanceTouched: false,
     dueRaw: '',
     minPayRaw: '',
     payInFull: false,
@@ -43,6 +44,7 @@ function formFromCard(card: Card, today: Date): CardForm {
     aprRaw: String(card.apr),
     limitRaw: String(card.limit),
     balanceRaw: String(card.balance),
+    balanceTouched: false,
     dueRaw: card.dueDay != null ? String(card.dueDay) : '',
     minPayRaw: card.minPay != null ? String(card.minPay) : '',
     payInFull: card.payInFull,
@@ -473,7 +475,11 @@ export default function CardsPage() {
                 placeholder="$ balance"
                 value={form.balanceRaw}
                 onChange={(e) =>
-                  setForm({...form, balanceRaw: e.target.value.replace(/[^0-9.]/g, '')})
+                  setForm({
+                    ...form,
+                    balanceRaw: e.target.value.replace(/[^0-9.]/g, ''),
+                    balanceTouched: true,
+                  })
                 }
               />
             </div>

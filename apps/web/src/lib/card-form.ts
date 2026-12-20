@@ -6,6 +6,7 @@ export interface CardForm {
   aprRaw: string;
   limitRaw: string;
   balanceRaw: string;
+  balanceTouched: boolean;
   dueRaw: string;
   minPayRaw: string;
   payInFull: boolean;
@@ -37,19 +38,41 @@ const problemCopy: Record<CardFormField, string> = {
   form: 'Something in here is outside what we can save.',
 };
 
-/** The body the cards page POSTs to `/cards` and PATCHes to `/cards/:id`. */
-export function cardPayload(f: CardForm): unknown {
+export interface CardPayload {
+  name: string;
+  apr: number;
+  limit: number;
+  balance?: number;
+  dueDay: number | null;
+  minPay: number | null;
+  payInFull: boolean;
+  rewards: CardReward[];
+  promoRate: number | null;
+  promoMonths: number | null;
+}
+
+/** Request body for `POST /cards` and `PATCH /cards/:id`. */
+export function cardPayload(form: CardForm): CardPayload {
   return {
-    name: f.name.trim(),
-    apr: parseFloat(f.aprRaw) || 0,
-    limit: parseFloat(f.limitRaw) || 0,
-    balance: parseFloat(f.balanceRaw) || 0,
-    dueDay: f.dueRaw ? Math.min(31, Math.max(1, parseInt(f.dueRaw, 10))) : null,
-    minPay: f.payInFull ? null : f.minPayRaw ? parseFloat(f.minPayRaw) : null,
-    payInFull: f.payInFull,
-    rewards: f.rewards,
-    promoRate: f.promoOn ? parseFloat(f.promoAprRaw) || 0 : null,
-    promoMonths: f.promoOn && f.promoMonthsRaw ? parseInt(f.promoMonthsRaw, 10) : null,
+    name: form.name.trim(),
+    apr: parseFloat(form.aprRaw) || 0,
+    limit: parseFloat(form.limitRaw) || 0,
+    // An edit leaves the balance key off entirely unless the user typed in that
+    // field. `apps/api/src/routes/cards.ts:54` refreshes `balanceUpdatedAt` only
+    // when a balance is actually supplied, and sending the key unconditionally
+    // meant the guard could never fire: renaming a card told the server the
+    // figure had just been re-checked, and the ⚠ asking for the new statement
+    // disappeared with the old balance still on file (#160). Creation keeps
+    // sending it — the non-partial POST schema requires a balance.
+    ...(form.cardId !== null && !form.balanceTouched
+      ? {}
+      : {balance: parseFloat(form.balanceRaw) || 0}),
+    dueDay: form.dueRaw ? Math.min(31, Math.max(1, parseInt(form.dueRaw, 10))) : null,
+    minPay: form.payInFull ? null : form.minPayRaw ? parseFloat(form.minPayRaw) : null,
+    payInFull: form.payInFull,
+    rewards: form.rewards,
+    promoRate: form.promoOn ? parseFloat(form.promoAprRaw) || 0 : null,
+    promoMonths: form.promoOn && form.promoMonthsRaw ? parseInt(form.promoMonthsRaw, 10) : null,
   };
 }
 
@@ -79,7 +102,11 @@ function fieldFor(path: string | number | undefined): CardFormField {
  * wire can catch it.
  */
 export function cardFormProblems(f: CardForm): Partial<Record<CardFormField, string>> {
-  const parsed = cardUpsertSchema.safeParse(cardPayload(f));
+  // Judged by the schema the request will meet: `PATCH /cards/:id` validates
+  // with `.partial()`, which is what lets an untouched edit leave the balance
+  // off (#160). The full schema would refuse every one of those edits here.
+  const schema = f.cardId === null ? cardUpsertSchema : cardUpsertSchema.partial();
+  const parsed = schema.safeParse(cardPayload(f));
   if (parsed.success) return {};
 
   const incomplete = cardFormIncomplete(f);
