@@ -1,6 +1,6 @@
 'use client';
 
-import {daysUntil, type AppState, type Card} from '@runway/shared';
+import {cardUsage, daysUntil, type AppState, type Card} from '@runway/shared';
 import {formatMoney} from '../../../lib/format';
 import {useState} from 'react';
 import {Toggle} from '../../../components/ui/toggle';
@@ -21,6 +21,7 @@ function emptyForm(): CardForm {
     aprRaw: '',
     limitRaw: '',
     balanceRaw: '',
+    balanceTouched: false,
     dueRaw: '',
     minPayRaw: '',
     payInFull: false,
@@ -43,6 +44,7 @@ function formFromCard(card: Card, today: Date): CardForm {
     aprRaw: String(card.apr),
     limitRaw: String(card.limit),
     balanceRaw: String(card.balance),
+    balanceTouched: false,
     dueRaw: card.dueDay != null ? String(card.dueDay) : '',
     minPayRaw: card.minPay != null ? String(card.minPay) : '',
     payInFull: card.payInFull,
@@ -69,8 +71,7 @@ function CardTile({card, state, onEdit}: {card: Card; state: AppState; onEdit: (
 
   const paymentBill = state.bills.find((b) => b.cardId === card.id);
   const line = cardLine(card, paymentBill, today);
-  const pct = Math.min(100, (card.balance / card.limit) * 100);
-  const overEighty = card.balance / card.limit >= 0.8;
+  const {pct, overEighty} = cardUsage(card);
 
   const updatedDays = Math.max(
     0,
@@ -474,7 +475,11 @@ export default function CardsPage() {
                 placeholder="$ balance"
                 value={form.balanceRaw}
                 onChange={(e) =>
-                  setForm({...form, balanceRaw: e.target.value.replace(/[^0-9.]/g, '')})
+                  setForm({
+                    ...form,
+                    balanceRaw: e.target.value.replace(/[^0-9.]/g, ''),
+                    balanceTouched: true,
+                  })
                 }
               />
             </div>
