@@ -83,12 +83,8 @@ export function catRowProblem(name: string, budgetRaw: string): RowProblem | nul
  * blocking completion would send them back to guesswork (#74's own words:
  * "a visible warning that does not block completion").
  *
- * The income term is `pay × cyclesPerMonth(cadence)` — the same conversion
- * `computeRunway` performs on the other side of the division
- * (`billsMonthly / cyclesPerMonth(cadence)`, `runway.ts:71`), so a profile the
- * warning calls over here cannot read as comfortably under there. Onboarding
- * bills are all monthly — none of them carries a yearly cycle to divide —
- * so their sum is the monthly figure as-is.
+ * Compare monthly amounts, not the daily runway: these bills are monthly,
+ * and the daily figure also depends on cash and when the next paycheck lands.
  */
 export function budgetWarning(
   budgetsTotal: number,
@@ -101,7 +97,29 @@ export function budgetWarning(
   if (committed <= monthlyIncome) return null;
   return (
     `Your budgets and bills together come to ${formatMoney(committed)} a month, more than ` +
-    `your ${formatMoney(monthlyIncome)} of pay. You can still finish — the number will just come ` +
-    "out thin. Retune budgets later if this isn't right."
+    `your ${formatMoney(monthlyIncome)} in monthly pay. You can still finish and adjust budgets later.`
   );
+}
+// Finish and the affordability warning must see the same list, even before Add.
+export function categoryPlan(
+  picked: readonly {name: string; budgetRaw: string}[],
+  name: string,
+  budgetRaw: string,
+) {
+  const draft = name.trim() || budgetRaw.trim() ? {name: name.trim(), budgetRaw} : null;
+  let draftProblem: RowProblem | null = draft ? catRowProblem(name, budgetRaw) : null;
+  if (draft) {
+    const key = draft.name.toLowerCase();
+    if (key === 'uncategorized' || picked.some((c) => c.name.trim().toLowerCase() === key)) {
+      draftProblem = {field: 'name', message: 'That category already exists. Choose another name.'};
+    }
+  }
+  const rows: {name: string; budget: number}[] = [];
+  const candidates = draft ? [...picked, draft] : picked;
+  for (const c of candidates) {
+    const parsed = catBudget(c.budgetRaw);
+    if (parsed.status !== 'ok' || draftProblem) return {rows: null, total: null, draftProblem};
+    rows.push({name: c.name.trim(), budget: parsed.value});
+  }
+  return {rows, total: rows.reduce((sum, c) => sum + c.budget, 0), draftProblem};
 }

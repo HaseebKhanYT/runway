@@ -3,7 +3,7 @@
 import {useUser} from '@clerk/nextjs';
 import {maxDaysToPayday, nextPayProblem, toIsoDate, type Cadence} from '@runway/shared';
 import {parseAprInput} from '../../lib/apr-input';
-import {budgetWarning, catBudget, catRowProblem} from '../../lib/onboarding-budgets';
+import {budgetWarning, categoryPlan, catRowProblem} from '../../lib/onboarding-budgets';
 import {CADENCE_LABELS, CADENCE_OPTIONS, formatMoney, ordinalSuffix} from '../../lib/format';
 import {useRef, useState} from 'react';
 import {onboardingBalance, onboardingPaycheck} from '../../lib/onboarding-money';
@@ -104,8 +104,8 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
     })),
   );
   const [catName, setCatName] = useState('');
-  const [catBudget2Raw, setCatBudget2Raw] = useState('');
-  const [catProblem, setCatProblem] = useState<RowProblem | null>(null);
+  const [draftBudget, setDraftBudget] = useState('');
+  const [attemptedAdd, setAttemptedAdd] = useState(false);
   const nextCustomCat = useRef(0);
 
   // `parseFloat` was reading a valid prefix and discarding the rest, so a
@@ -113,16 +113,10 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
   const balanceAmount = onboardingBalance(balanceRaw);
   const payAmount = onboardingPaycheck(payRaw);
 
-  // Judged once per render so the payload, the button gate and the warning
-  // all read the same answer. A row whose budget cannot be read is a row the
-  // payload cannot carry: it disables the button and names the field rather
-  // than shipping a 0 the user never chose. Blank is deliberately not zero
-  // (#145) — a cleared field and a deliberate zero are different answers.
-  const catBudgets = cats.map((c) => catBudget(c.budgetRaw));
-  const catsReady = catBudgets.every((b) => b.status === 'ok');
-  const budgetsTotal = catBudgets.reduce((s, b) => s + (b.status === 'ok' ? b.value : 0), 0);
+  const {rows, total, draftProblem} = categoryPlan(cats, catName, draftBudget);
+  const catProblem = draftProblem ?? (attemptedAdd ? catRowProblem(catName, draftBudget) : null);
 
-  const complete = useFlow<void>(() => ({
+  const complete = useFlow<NonNullable<typeof rows>>((categories) => ({
     path: '/onboarding/complete',
     json: {
       // The value that was judged, not a second parse of the same string.
@@ -134,13 +128,7 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
       email: user?.primaryEmailAddress?.emailAddress ?? undefined,
       bills,
       cards,
-      // `0` for a row that cannot be read is unreachable in practice — the
-      // button is disabled until every budget parses — but a silent `|| 0`
-      // here would fold blank into zero again (#145).
-      cats: cats.map((c, i) => ({
-        name: c.name.trim(),
-        budget: catBudgets[i].status === 'ok' ? catBudgets[i].value : 0,
-      })),
+      cats: categories,
     },
   }));
 
@@ -151,8 +139,8 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
   // exactly who the runway number is for. Only sayable when step 2's pay
   // field still reads as a paycheck.
   const overspendWarning =
-    payAmount.status === 'ok'
-      ? budgetWarning(budgetsTotal, billsSum, payAmount.value, cadence)
+    payAmount.status === 'ok' && total !== null
+      ? budgetWarning(total, billsSum, payAmount.value, cadence)
       : null;
 
   // A refusal used to be a bare `return`, so a row with a field missing just
@@ -206,8 +194,9 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
   // Picking a preset is toggling the same row list the chips render from, so
   // the chip and the editable row cannot disagree about what is picked (#74).
   const togglePreset = (preset: {key: string; name: string; budget: number}) => {
-    if (cats.some((c) => c.key === preset.key)) {
-      setCats(cats.filter((c) => c.key !== preset.key));
+    const existing = cats.find((c) => c.name.toLowerCase() === preset.name.toLowerCase());
+    if (existing) {
+      setCats(cats.filter((c) => c !== existing));
     } else {
       setCats([...cats, {key: preset.key, name: preset.name, budgetRaw: String(preset.budget)}]);
     }
@@ -216,23 +205,23 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
   // The same rules `onboardingCompleteSchema` will apply at the far end of the
   // submit, said here at the row — the pattern `billRowProblem` set (#58).
   const addCat = () => {
-    const problem = catRowProblem(catName, catBudget2Raw);
+    const problem = draftProblem ?? catRowProblem(catName, draftBudget);
     if (problem) {
-      setCatProblem(problem);
+      setAttemptedAdd(true);
       return;
     }
-    setCatProblem(null);
+    setAttemptedAdd(false);
     nextCustomCat.current += 1;
     setCats([
       ...cats,
       {
         key: `custom-${nextCustomCat.current}`,
         name: catName.trim(),
-        budgetRaw: catBudget2Raw,
+        budgetRaw: draftBudget,
       },
     ]);
     setCatName('');
-    setCatBudget2Raw('');
+    setDraftBudget('');
   };
 
   // The same rule the API enforces, so the form explains the refusal here
@@ -781,11 +770,12 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
             <>
               <div style={{display: 'flex', flexWrap: 'wrap', gap: 7}}>
                 {CAT_PRESETS.map((preset) => {
-                  const on = cats.some((c) => c.key === preset.key);
+                  const on = cats.some((c) => c.name.toLowerCase() === preset.name.toLowerCase());
                   return (
                     <button
                       key={preset.key}
                       className={on ? ui.chipActive : ui.chip}
+                      aria-pressed={on}
                       onClick={() => togglePreset(preset)}
                     >
                       {on ? `${preset.name} ✓` : `${preset.name} $${preset.budget}`}
@@ -826,7 +816,7 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
                             aria-describedby={problem ? rowProblemId : undefined}
                             onChange={(e) => {
                               const next = [...cats];
-                              next[i] = {...cat, budgetRaw: e.target.value.replace(/[^0-9.]/g, '')};
+                              next[i] = {...cat, budgetRaw: e.target.value};
                               setCats(next);
                             }}
                           />
@@ -861,13 +851,14 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
                   <input
                     className={ui.input}
                     style={{flex: '2 1 120px'}}
+                    aria-label="Custom category name"
                     placeholder="Add a category…"
                     value={catName}
                     aria-invalid={catProblem?.field === 'name'}
                     aria-describedby={catProblem?.field === 'name' ? CAT_PROBLEM_ID : undefined}
                     onChange={(e) => {
                       setCatName(e.target.value);
-                      setCatProblem(null);
+                      setAttemptedAdd(false);
                     }}
                     onKeyDown={(e) => e.key === 'Enter' && addCat()}
                   />
@@ -875,13 +866,14 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
                     className={`${ui.input} tnum`}
                     style={{flex: '1 1 70px'}}
                     inputMode="decimal"
+                    aria-label="Custom monthly budget"
                     placeholder="budget 120"
-                    value={catBudget2Raw}
+                    value={draftBudget}
                     aria-invalid={catProblem?.field === 'amount'}
                     aria-describedby={catProblem?.field === 'amount' ? CAT_PROBLEM_ID : undefined}
                     onChange={(e) => {
-                      setCatBudget2Raw(e.target.value.replace(/[^0-9.]/g, ''));
-                      setCatProblem(null);
+                      setDraftBudget(e.target.value);
+                      setAttemptedAdd(false);
                     }}
                     onKeyDown={(e) => e.key === 'Enter' && addCat()}
                   />
@@ -898,6 +890,12 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
                   {catProblem?.message ?? ''}
                 </div>
               </div>
+              {total !== null && rows?.length ? (
+                <div style={{fontSize: 12, color: 'var(--muted)'}}>
+                  Monthly category total: {formatMoney(total)}
+                  {catName.trim() ? ' · Includes your new category' : ''}
+                </div>
+              ) : null}
               {/* A warning, not a gate (#74): the button below stays live. */}
               {overspendWarning && (
                 <div role="alert" style={{fontSize: 12, color: 'var(--danger)', lineHeight: 1.45}}>
@@ -906,16 +904,20 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
               )}
               <button
                 className={ui.btnAccent}
-                disabled={cats.length === 0 || !catsReady || complete.isPending}
-                onClick={() => complete.mutate(undefined, {onSuccess: onExit})}
+                disabled={!rows?.length || complete.isPending}
+                onClick={() => {
+                  if (rows?.length) complete.mutate(rows, {onSuccess: onExit});
+                }}
               >
                 {complete.isPending
                   ? 'Working out your number…'
-                  : cats.length === 0
+                  : rows?.length === 0
                     ? 'Pick at least one'
-                    : !catsReady
-                      ? 'Give every category a budget'
-                      : 'Show me my number'}
+                    : draftProblem
+                      ? 'Complete or clear the custom category'
+                      : !rows
+                        ? 'Give every category a budget'
+                        : 'Show me my number'}
               </button>
               {submitFailure && (
                 <div role="alert" style={{fontSize: 12, color: 'var(--danger)', lineHeight: 1.45}}>

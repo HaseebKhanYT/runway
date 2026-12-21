@@ -1,5 +1,11 @@
 import {describe, expect, it} from 'vitest';
-import {budgetWarning, CAT_NAME_MAX, catBudget, catRowProblem} from '../src/lib/onboarding-budgets';
+import {
+  budgetWarning,
+  CAT_NAME_MAX,
+  catBudget,
+  catRowProblem,
+  categoryPlan,
+} from '../src/lib/onboarding-budgets';
 
 const LONG_NAME = 'a'.repeat(CAT_NAME_MAX + 1);
 
@@ -30,8 +36,6 @@ describe('catBudget', () => {
   });
 
   it('refuses a negative budget the API would reject', () => {
-    // The input filter strips `-`, so this is the belt to those suspenders:
-    // `onboardingCompleteSchema` says money.nonnegative() for a reason.
     expect(catBudget('-5')).toEqual({
       status: 'problem',
       message: "Check the budget — that can't be negative.",
@@ -89,6 +93,7 @@ describe('budgetWarning', () => {
     expect(message).toContain('$3,900.00');
     expect(message).toContain('more than');
     expect(message).toContain('You can still finish');
+    expect(message).not.toContain('come out thin');
   });
 
   it('scales income by the cadence the same way the runway does', () => {
@@ -111,5 +116,30 @@ describe('budgetWarning', () => {
     // more than income. The inequality is strict on purpose.
     expect(budgetWarning(1200, 500, 1700, 'monthly')).toBeNull();
     expect(budgetWarning(1200.01, 500, 1700, 'monthly')).not.toBeNull();
+  });
+});
+describe('categoryPlan', () => {
+  const picked = [{name: 'Groceries', budgetRaw: '30'}];
+  it('includes the uncommitted row in both the warning total and Finish payload', () => {
+    const plan = categoryPlan(picked, ' Pets ', '12.50');
+    expect(plan.rows).toEqual([
+      {name: 'Groceries', budget: 30},
+      {name: 'Pets', budget: 12.5},
+    ]);
+    expect(plan.total).toBe(42.5);
+    expect(categoryPlan([...picked, {name: 'Pets', budgetRaw: '12.50'}], '', '')).toEqual(plan);
+  });
+  it('accepts a zero draft without presets but not an incomplete or negative amount', () => {
+    expect(categoryPlan([], 'Pets', '0').rows).toEqual([{name: 'Pets', budget: 0}]);
+    for (const raw of ['', '-5', '1.2.3']) {
+      expect(categoryPlan(picked, 'Pets', raw).draftProblem?.field).toBe('amount');
+      expect(categoryPlan(picked, 'Pets', raw).rows).toBeNull();
+    }
+    expect(categoryPlan(picked, '', '5').draftProblem?.field).toBe('name');
+    expect(categoryPlan([{name: 'Fun', budgetRaw: '-5'}], '', '').rows).toBeNull();
+  });
+  it('rejects collisions with selected and reserved names', () => {
+    for (const name of [' groceries ', 'UNCATEGORIZED'])
+      expect(categoryPlan(picked, name, '5').draftProblem?.field).toBe('name');
   });
 });
