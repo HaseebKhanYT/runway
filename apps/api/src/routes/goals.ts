@@ -48,6 +48,7 @@ goalsRoutes.delete('/goals/:id', async (c) => {
           amount: goal.saved,
           cat: 'Income',
           postedAt: new Date(),
+          sourceId: 'checking',
           src: 'Main checking',
         },
       });

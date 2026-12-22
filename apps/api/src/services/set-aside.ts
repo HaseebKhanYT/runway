@@ -22,6 +22,7 @@ export async function setAsideForGoal(
         amount: -amount,
         cat: 'Goals',
         postedAt: new Date(),
+        sourceId: resolved.id ?? 'checking',
         src: resolved.label,
       },
     });

@@ -1,3 +1,4 @@
+import {categoryFor, lockProfile, reject} from './ledger';
 import type {expenseCreateSchema} from '@runway/shared';
 import type {z} from 'zod';
 import {prisma} from '../lib/db';
@@ -10,23 +11,33 @@ type ExpenseInput = z.infer<typeof expenseCreateSchema>;
 export async function logExpense(userId: string, body: ExpenseInput): Promise<void> {
   const today = new Date();
   await prisma.$transaction(async (tx) => {
-    const profile = await tx.profile.findUniqueOrThrow({where: {userId}});
+    const profile = await lockProfile(tx, userId);
     if (body.kind === 'expense') {
-      const cat =
-        (await tx.category.findFirst({where: {userId, name: body.category}})) ??
-        (await tx.category.findFirst({where: {userId, locked: true}}));
-      if (cat) {
-        await tx.category.update({
-          where: {id: cat.id},
-          data: {spent: {increment: body.amount}},
-        });
+      if (body.requestId) {
+        const prior = await tx.txn.findFirst({where: {userId, requestId: body.requestId}});
+        if (prior) {
+          if (
+            prior.kind !== 'expense' ||
+            Number(prior.amount) !== -body.amount ||
+            prior.sourceId !== body.source ||
+            (body.categoryId && body.categoryId !== prior.categoryId)
+          )
+            reject('Request already used');
+          return;
+        }
       }
+      const cat = await categoryFor(tx, userId, body.categoryId, body.category);
       const resolved = await resolveSource(tx, userId, body.source);
+      if (body.source !== 'checking' && !resolved.id) reject('Select an existing source');
       if (resolved.kind === 'card' && resolved.id) {
         // Card spend: the card balance rises; cash is untouched.
         await tx.card.update({
           where: {id: resolved.id},
-          data: {balance: {increment: body.amount}, balanceUpdatedAt: new Date()},
+          data: {
+            purchaseReserve: {increment: body.amount},
+            balance: {increment: body.amount},
+            balanceUpdatedAt: new Date(),
+          },
         });
         await syncCardBill(tx, userId, resolved.id);
       } else {
@@ -39,6 +50,11 @@ export async function logExpense(userId: string, body: ExpenseInput): Promise<vo
           amount: -body.amount,
           cat: cat?.name ?? 'Uncategorized',
           postedAt: today,
+          kind: 'expense',
+          categoryId: cat.id,
+          cycleIndex: profile.cycleIndex,
+          sourceId: body.source,
+          requestId: body.requestId,
           src: resolved.label,
           cardId: resolved.kind === 'card' ? resolved.id : null,
         },
@@ -56,6 +72,8 @@ export async function logExpense(userId: string, body: ExpenseInput): Promise<vo
           cat: 'Income',
           postedAt: today,
           src: profile.primaryName,
+          sourceId: 'checking',
+          cycleIndex: profile.cycleIndex,
         },
       });
       if (body.goalId) {
@@ -76,6 +94,8 @@ export async function logExpense(userId: string, body: ExpenseInput): Promise<vo
                 cat: 'Goals',
                 postedAt: today,
                 src: profile.primaryName,
+                sourceId: 'checking',
+                cycleIndex: profile.cycleIndex,
               },
             });
           }

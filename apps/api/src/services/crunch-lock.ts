@@ -33,6 +33,7 @@ export async function lockCrunchPlan(
             amount: advance,
             cat: 'Income',
             postedAt: new Date(),
+            sourceId: card.id,
             src: card.name,
             cardId: card.id,
           },

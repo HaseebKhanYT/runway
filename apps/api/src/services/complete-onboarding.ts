@@ -1,4 +1,5 @@
-import {CAT_PALETTE, type onboardingCompleteSchema} from '@runway/shared';
+import {lockProfile} from './ledger';
+import {cycleDays, daysUntil, CAT_PALETTE, type onboardingCompleteSchema} from '@runway/shared';
 import type {z} from 'zod';
 import {prisma} from '../lib/db';
 import {nextDueDate, parseIsoDateUtc} from '../lib/dates';
@@ -9,6 +10,7 @@ type OnboardingInput = z.infer<typeof onboardingCompleteSchema>;
 export async function completeOnboarding(userId: string, body: OnboardingInput): Promise<void> {
   const today = new Date();
   await prisma.$transaction(async (tx) => {
+    await lockProfile(tx, userId);
     await tx.bill.deleteMany({where: {userId}});
     await tx.category.deleteMany({where: {userId}});
     await tx.card.deleteMany({where: {userId}});
@@ -21,6 +23,12 @@ export async function completeOnboarding(userId: string, body: OnboardingInput):
       data: {
         ...(body.name !== undefined ? {name: body.name} : {}),
         ...(body.email !== undefined ? {email: body.email} : {}),
+        cycleStart: today,
+        cycleIndex: 0,
+        cycleFraction: Math.min(
+          1,
+          Math.max(1, daysUntil(body.nextPay, today)) / cycleDays(body.cadence),
+        ),
         cadence: body.cadence,
         nextPay: parseIsoDateUtc(body.nextPay),
         payAmount: body.pay,

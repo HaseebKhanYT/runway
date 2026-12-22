@@ -21,6 +21,7 @@ export async function recordFriendLoan(
         amount,
         cat: 'Income',
         postedAt: new Date(),
+        sourceId: 'checking',
         src: profile.primaryName,
       },
     });
