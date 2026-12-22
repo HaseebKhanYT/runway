@@ -363,7 +363,7 @@ export function computePlan(
     cycleSurplus: now.runway.cycleSurplus,
     effectivePerDay: now.runway.effectivePerDay,
   };
-  const solvent = projection.safe >= 0;
+  const solvent = now.runway.cashAfterObligations >= 0;
   const sustainable = projection.cycleSurplus >= 0;
   // The bar is the number on the hero: what this plan leaves you to spend per
   // day. `effectivePerDay` is `min(thisCyclePerDay, sustainablePerDay)`, so
@@ -478,7 +478,9 @@ export function computePlan(
     ? `Covered ✓${parts.length ? ' · ' + parts.join(' · ') : ''}`
     : !sustainable
       ? `Still ${formatMoney(remainingGap)} short every paycheck — that leaves you ${formatMoney(projection.effectivePerDay, false)}/day. Now ${hint}`
-      : `The money is there, but this leaves you ${formatMoney(-projection.safe)} short before payday — ${hint}`;
+      : solvent
+        ? `${formatMoney(now.runway.planGap)} plan gap before payday — ${hint}`
+        : `The money is there, but this leaves you ${formatMoney(-now.runway.cashAfterObligations)} short before payday — ${hint}`;
 
   const ctaLabel = isNecessity && levers.length > 0 ? 'Lock this plan in' : 'Start this plan';
   // A wish that sinks the day is no more worth starting than a necessity that

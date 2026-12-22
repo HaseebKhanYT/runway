@@ -1,6 +1,7 @@
 'use client';
 
 import {type AppState} from '@runway/shared';
+import {Hero, Breakdown} from './hero';
 import {computeCrunch} from '../../lib/crunch';
 import {formatMoney} from '../../lib/format';
 import type {ViewModel} from '../../lib/view-model';
@@ -78,6 +79,8 @@ export function CrunchPanel({state, vm}: {state: AppState; vm: ViewModel}) {
     json: {pausedGoalIds, cardId, advance: crunch.advance},
   }));
 
+  if (!crunch.on) return <Hero vm={vm} />;
+
   const toggleGoal = (id: string) => {
     setPausedGoalIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
   };
@@ -119,6 +122,7 @@ export function CrunchPanel({state, vm}: {state: AppState; vm: ViewModel}) {
         </div>
         <div style={{fontSize: 13.5, color: 'var(--on-dark-muted)'}}>
           {crunch.billLine} — there&apos;s still time to fix it.
+          <Breakdown vm={vm} />
         </div>
       </div>
 

@@ -1,10 +1,24 @@
 'use client';
 
 import type {AppState} from '@runway/shared';
-import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
+import {historyPath, type HistoryFilters, type HistoryPage} from './history';
+import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {useApiFetch} from './api-client';
 
 export const STATE_KEY = ['state'] as const;
+
+const HISTORY_KEY = ['history'] as const;
+export function useHistory(options: HistoryFilters, enabled = true) {
+  const apiFetch = useApiFetch();
+  return useInfiniteQuery({
+    queryKey: [...HISTORY_KEY, options],
+    enabled,
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({pageParam, signal}) =>
+      apiFetch<HistoryPage>(historyPath(options, pageParam), {signal}),
+    getNextPageParam: (page) => page.nextCursor,
+  });
+}
 
 export function useAppState() {
   const apiFetch = useApiFetch();
@@ -47,6 +61,7 @@ export function useFlow<TIn = void>(
     },
     onSuccess: (state) => {
       queryClient.setQueryData(STATE_KEY, state);
+      return queryClient.invalidateQueries({queryKey: HISTORY_KEY});
     },
   });
 }

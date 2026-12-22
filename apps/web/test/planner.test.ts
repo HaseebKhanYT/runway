@@ -1,6 +1,7 @@
 import {
   computeRunway,
   cycleDays,
+  cyclesPerMonth,
   demoData,
   goalPerPaycheck,
   toIsoDate,
@@ -51,7 +52,14 @@ function plan(
 function atCadence(cadence: Cadence) {
   return (s: AppState): AppState => ({
     ...s,
-    profile: {...s.profile, cadence, nextPay: toIsoDate(TODAY, cycleDays(cadence))},
+    // Keep the same headroom for cadence conversion tests by funding the
+    // $610 monthly category plan in the paycheck.
+    profile: {
+      ...s.profile,
+      payAmount: s.profile.payAmount + 610 / cyclesPerMonth(cadence),
+      cadence,
+      nextPay: toIsoDate(TODAY, cycleDays(cadence)),
+    },
   });
 }
 
@@ -173,18 +181,14 @@ describe('computePlan', () => {
   });
 
   it('refuses a plan the balance covers but the paycheck does not', () => {
-    // $8,000 over 2 months: $1,897 still safe before payday, so the crunch
-    // panel would stay quiet — but the cycle runs $1,701 short, and the daily
-    // number the whole app is built around sits at −$122. A plan that leaves
-    // you spending savings faster than you earn has not solved anything, so
-    // the balance covering it this once does not make it covered.
+    // Current cash covers this payment, but recurring bills and budgets bind.
     const summary = plan({target: 8000, months: 2, kind: 'necessity'});
     expect(summary.solvent).toBe(true);
     expect(summary.sustainable).toBe(false);
-    expect(summary.projection.effectivePerDay).toBe(-121);
+    expect(summary.projection.effectivePerDay).toBe(-141);
     expect(summary.covered).toBe(false);
     expect(summary.ctaEnabled).toBe(false);
-    expect(summary.gapLine).toContain('−$121/day');
+    expect(summary.gapLine).toContain('−$141/day');
   });
 
   it('never calls a plan covered that would sink the daily number', () => {
@@ -218,13 +222,13 @@ describe('computePlan', () => {
     // once is enough.
     const short = plan({target: 8000, months: 1, kind: 'necessity'});
     expect(short.covered).toBe(false);
-    expect(short.minViableMonths).toBe(5);
+    expect(short.minViableMonths).toBe(6);
     const extend = short.levers.find((l) => l.kind === 'extend');
-    expect(extend?.months).toBe(5);
-    expect(extend?.title).toBe('Give it 4 more months');
-    expect(short.gapLine).toContain('stretch it to 5 months');
+    expect(extend?.months).toBe(6);
+    expect(extend?.title).toBe('Give it 5 more months');
+    expect(short.gapLine).toContain('stretch it to 6 months');
 
-    const after = plan({target: 8000, months: 5, kind: 'necessity'});
+    const after = plan({target: 8000, months: 6, kind: 'necessity'});
     expect(after.covered).toBe(true);
     expect(after.projection.effectivePerDay).toBeGreaterThanOrEqual(0);
   });
@@ -459,4 +463,17 @@ describe('computePlan', () => {
     expect(summary.covered).toBe(false);
     expect(summary.ctaEnabled).toBe(false);
   });
+});
+it('protects budgets without calling a plan gap insolvency', () => {
+  const state = demoData(TODAY);
+  state.bills = [];
+  state.goals = [];
+  state.cards = [];
+  state.profile.cadence = 'monthly';
+  state.profile.primaryBalance = 100;
+  state.cats = [{...state.cats[0]!, budget: 150, spent: 0}];
+  const summary = plan({target: 10}, () => state);
+  expect(summary.solvent).toBe(true);
+  expect(summary.covered).toBe(false);
+  expect(summary.gapLine).toContain('plan gap');
 });

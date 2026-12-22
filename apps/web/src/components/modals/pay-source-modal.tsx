@@ -1,6 +1,7 @@
 'use client';
 
 import {type AppState} from '@runway/shared';
+import {billCategory, paymentFields} from '../../lib/category-ui';
 import {formatMoney} from '../../lib/format';
 import {useState} from 'react';
 import {useFlow} from '../../lib/queries';
@@ -25,13 +26,15 @@ export function PaySourceModal({state, billId}: {state: AppState; billId: string
   const bill = state.bills.find((b) => b.id === billId);
   const [source, setSource] = useState(bill?.payFrom ?? 'checking');
 
+  const [override, setOverride] = useState<string>();
   const pay = useFlow<void>(() => ({
     path: `/bills/${billId}/pay`,
-    json: {source},
+    json: paymentFields(source, override),
   }));
 
   if (!bill) return null;
   const amount = bill.amount;
+  const category = billCategory(state.cats, bill);
 
   const rows: SourceRow[] = [
     {
@@ -85,6 +88,24 @@ export function PaySourceModal({state, billId}: {state: AppState; billId: string
       <div style={{fontSize: 12.5, color: 'var(--muted)', marginBottom: 14}}>
         Paying <b style={{color: 'var(--ink)'}}>{formatMoney(amount)}</b> — which source is it
         coming from?
+        {category && (
+          <label className={ui.planDetail} style={{display: 'block'}}>
+            Category for this payment only
+            <select
+              className={ui.input}
+              value={override ?? ''}
+              onChange={(e) => setOverride(e.target.value || undefined)}
+            >
+              <option value="">Default: {category}</option>
+              {state.cats.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {pay.isError && <div role="alert">Could not record payment.</div>}
       </div>
       <div style={{display: 'flex', flexDirection: 'column', gap: 8}}>
         {rows.map((row) => {

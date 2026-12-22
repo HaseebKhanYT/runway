@@ -36,11 +36,7 @@ export interface CrunchSelection {
 export interface CrunchSummary {
   on: boolean;
   shortfall: number;
-  /**
-   * Why the cycle is short, named after the first of `safe`'s three terms that
-   * accounts for it: an already-overdrawn balance, the bill whose subtraction
-   * crosses zero, or the set-asides.
-   */
+  /** First uncovered obligation, or plan gap when off. */
   billLine: string;
   goalLevers: CrunchGoalLever[];
   cardLevers: CrunchCardLever[];
@@ -52,24 +48,12 @@ export interface CrunchSummary {
   gapColor: string;
 }
 
-/** Which of `safe`'s three terms put this cycle under (#90). */
 type CrunchCause =
-  {kind: 'balance'; balance: number} | {kind: 'bill'; bill: Bill} | {kind: 'setAside'};
-
-/**
- * Classify a shortfall. `safe` is `balance − billsDueBeforePayday − setAside`
- * and any of the three can drive it negative, so the panel has to say which
- * one did rather than assume a bill and fall back to the goals.
- *
- * Priority is the order the money is spent in. An overdrawn balance comes
- * first because the walk below starts from it: on a negative opening balance
- * the very first bill would "cross" zero and take the blame for a hole that
- * predates it.
- *
- * Only call this when `runway.safe < 0`. That is what makes the last arm
- * sound: with `balance >= 0` and no bill crossing zero, `balance − bills >= 0`,
- * so the set-asides are all that is left to have done it.
- */
+  | {kind: 'balance'; balance: number}
+  | {kind: 'bill'; bill: Bill}
+  | {kind: 'purchase'}
+  | {kind: 'setAside'};
+/** Walk hard cash commitments in order; plans are not borrowing needs. */
 function crunchCause(state: AppState, runway: RunwaySummary, today: Date): CrunchCause {
   const balance = pooledBalance(state);
   if (balance < 0) return {kind: 'balance', balance};
@@ -84,6 +68,7 @@ function crunchCause(state: AppState, runway: RunwaySummary, today: Date): Crunc
     run -= b.amount;
     if (run < 0) return {kind: 'bill', bill: b};
   }
+  if (run < runway.purchaseReserve) return {kind: 'purchase'};
   return {kind: 'setAside'};
 }
 
@@ -95,6 +80,8 @@ function causeLine(cause: CrunchCause, today: Date): string {
       return `Your balance is already ${formatMoney(-cause.balance)} below zero`;
     case 'bill':
       return `Not enough for ${cause.bill.name} (${formatMoney(cause.bill.amount)}, due ${formatShortDate(daysUntil(cause.bill.dueDate, today), today)})`;
+    case 'purchase':
+      return 'Outstanding card purchases exceed available cash';
     case 'setAside':
       return SET_ASIDE_LINE;
   }
@@ -107,13 +94,14 @@ export function computeCrunch(
   selection: CrunchSelection,
   today: Date,
 ): CrunchSummary {
-  const on = runway.safe < 0;
-  const short = on ? Math.ceil(-runway.safe) : 0;
+  const on = runway.cashAfterObligations < 0;
+  const short = on ? Math.ceil(-runway.cashAfterObligations) : 0;
 
-  // Off, there is no cause to name; the field keeps the string it has always
-  // carried rather than becoming a second empty state for callers to handle.
-  const billLine = on ? causeLine(crunchCause(state, runway, today), today) : SET_ASIDE_LINE;
-
+  const billLine = on
+    ? causeLine(crunchCause(state, runway, today), today)
+    : runway.planGap > 0
+      ? `${formatMoney(runway.planGap)} plan gap`
+      : '';
   const cadence = state.profile.cadence;
   const goalLevers: CrunchGoalLever[] = state.goals
     .filter((g) => !g.paused && g.saved < g.target && goalPerPaycheck(g, cadence, today) > 0)

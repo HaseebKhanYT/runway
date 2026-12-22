@@ -9,6 +9,7 @@ export interface CardForm {
   balanceTouched: boolean;
   dueRaw: string;
   minPayRaw: string;
+  extraPayRaw?: string;
   payInFull: boolean;
   rewards: CardReward[];
   rewardRateRaw: string;
@@ -24,7 +25,16 @@ export interface CardForm {
  * block the button, so nothing may fall through to a silent 400.
  */
 export type CardFormField =
-  'name' | 'apr' | 'limit' | 'balance' | 'dueDay' | 'minPay' | 'promoRate' | 'promoMonths' | 'form';
+  | 'name'
+  | 'apr'
+  | 'limit'
+  | 'balance'
+  | 'dueDay'
+  | 'minPay'
+  | 'extraPay'
+  | 'promoRate'
+  | 'promoMonths'
+  | 'form';
 
 const problemCopy: Record<CardFormField, string> = {
   name: 'Nicknames stop at 120 characters.',
@@ -32,6 +42,7 @@ const problemCopy: Record<CardFormField, string> = {
   limit: 'That’s not a number.',
   balance: 'That’s not a number.',
   dueDay: 'Pick a day from 1 to 31.',
+  extraPay: 'Enter a nonnegative monthly amount.',
   minPay: '$0 isn’t a payment — leave it blank and we’ll pencil in a minimum.',
   promoRate: 'A promo APR runs from 0 to 99%.',
   promoMonths: 'A promo runs 1 to 60 months.',
@@ -45,6 +56,7 @@ export interface CardPayload {
   balance?: number;
   dueDay: number | null;
   minPay: number | null;
+  extraPay?: number;
   payInFull: boolean;
   rewards: CardReward[];
   promoRate: number | null;
@@ -69,6 +81,9 @@ export function cardPayload(form: CardForm): CardPayload {
       : {balance: parseFloat(form.balanceRaw) || 0}),
     dueDay: form.dueRaw ? Math.min(31, Math.max(1, parseInt(form.dueRaw, 10))) : null,
     minPay: form.payInFull ? null : form.minPayRaw ? parseFloat(form.minPayRaw) : null,
+    ...(form.extraPayRaw === undefined
+      ? {}
+      : {extraPay: form.payInFull ? 0 : Number(form.extraPayRaw)}),
     payInFull: form.payInFull,
     rewards: form.rewards,
     promoRate: form.promoOn ? parseFloat(form.promoAprRaw) || 0 : null,

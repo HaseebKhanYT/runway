@@ -24,6 +24,7 @@ function emptyForm(): CardForm {
     balanceTouched: false,
     dueRaw: '',
     minPayRaw: '',
+    extraPayRaw: '',
     payInFull: false,
     rewards: [],
     rewardRateRaw: '',
@@ -46,6 +47,7 @@ function formFromCard(card: Card, today: Date): CardForm {
     balanceRaw: String(card.balance),
     balanceTouched: false,
     dueRaw: card.dueDay != null ? String(card.dueDay) : '',
+    extraPayRaw: card.extraPay ? String(card.extraPay) : '',
     minPayRaw: card.minPay != null ? String(card.minPay) : '',
     payInFull: card.payInFull,
     rewards: card.rewards,
@@ -525,6 +527,21 @@ export default function CardsPage() {
               and we&apos;ll pencil in a minimum
             </div>
 
+            {!form.payInFull && (
+              <label style={{fontSize: 13}}>
+                Extra principal per month on existing debt (optional)
+                <input
+                  className={`${ui.input} tnum`}
+                  inputMode="decimal"
+                  placeholder="$0 above the required payment"
+                  value={form.extraPayRaw ?? ''}
+                  onChange={(e) =>
+                    setForm({...form, extraPayRaw: e.target.value.replace(/[^0-9.]/g, '')})
+                  }
+                />
+                <FormProblem>{problems.extraPay}</FormProblem>
+              </label>
+            )}
             <div style={{display: 'flex', alignItems: 'center', gap: 12}}>
               <div style={{flex: 1}}>
                 <div style={{fontSize: 13, fontWeight: 650}}>Always pay in full</div>
