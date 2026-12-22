@@ -1,6 +1,7 @@
 import {describe, expect, it} from 'vitest';
-import type {Cadence} from '../src/cycles';
-import {computeRunway} from '../src/runway';
+import {cyclesPerMonth, type Cadence} from '../src/cycles';
+import {categoryPlans, computeRunway} from '../src/runway';
+import {demoData} from '../src/demo-data';
 import type {AppState, Bill} from '../src/types';
 
 const TODAY = new Date('2026-07-16T12:00:00');
@@ -280,5 +281,179 @@ describe('computeRunway', () => {
       accounts: [{id: 'a1', name: 'Wallet cash', type: 'cash', balance: 250, logo: null}],
     });
     expect(computeRunway(state, TODAY).safe).toBe(1250);
+  });
+});
+function budgetState(spent = 0, balance = 500) {
+  const state = makeState({
+    cats: [
+      {id: 'food', name: 'Food', budget: 200, spent, color: 'red', locked: false, sortOrder: 0},
+    ],
+  });
+  Object.assign(state.profile, {cadence: 'monthly', nextPay: dueIn(10), primaryBalance: balance});
+  return state;
+}
+
+it.each([
+  [0, 500, 200, 30],
+  [50, 450, 150, 30],
+  [200, 300, 0, 30],
+  [230, 270, 0, 27],
+  [0, 450, 200, 25],
+])('reserves unspent food after %d spent with %d cash', (spent, cash, reserve, pace) => {
+  expect(computeRunway(budgetState(spent, cash), TODAY)).toMatchObject({
+    categoryReserve: reserve,
+    effectivePerDay: pace,
+    cycleSurplus: 1500,
+  });
+});
+it('nets only linked ordinary bills due before payday, and recurring equivalents for the cap', () => {
+  const st = budgetState(20);
+  st.profile.payAmount = 500;
+  st.bills = [
+    makeBill({categoryId: 'food', amount: 120}),
+    makeBill({categoryId: 'food', amount: 20, oneTime: true}),
+    makeBill({categoryId: 'food', off: 10, cycle: 'yearly', amount: 120}),
+    makeBill({categoryId: 'food', cardId: 'cc', amount: 30}),
+  ];
+  expect(computeRunway(st, TODAY)).toMatchObject({
+    categoryReserve: 40,
+    recurringCategoryReserve: 70,
+    cycleSurplus: 270,
+    safe: 290,
+    effectivePerDay: 9,
+    squeezed: true,
+  });
+  expect(categoryPlans(st, TODAY)).toEqual([
+    {id: 'food', allocation: 200, remaining: 180, pending: 140, reserve: 40, over: 0},
+  ]);
+});
+it.each([80, 120, 220])('paying linked %d bill releases exactly its overlap', (amount) => {
+  const st = budgetState();
+  st.cats[0]!.budget = 120;
+  st.bills = [makeBill({categoryId: 'food', amount})];
+  const before = computeRunway(st, TODAY);
+  expect(before.safe).toBe(500 - Math.max(120, amount));
+  st.bills[0]!.paid = true;
+  st.profile.primaryBalance -= amount;
+  st.cats[0]!.spent = amount;
+  expect(computeRunway(st, TODAY).safe).toBe(before.safe);
+});
+it.each(['weekly', 'biweekly', 'semimonthly', 'monthly'] as const)(
+  'carries cents and holds first %s allocation through a late payday',
+  (cadence) => {
+    const st = budgetState();
+    st.profile.cadence = cadence;
+    st.cats[0]!.budget = 100.01;
+    const amount = 100.01 / cyclesPerMonth(cadence);
+    st.profile.cycleFraction = 0.25;
+    for (const date of [TODAY, new Date('2026-08-01T12:00:00')]) {
+      expect(categoryPlans(st, date)[0]!.allocation).toBeCloseTo(amount / 4, 2);
+      expect(computeRunway(st, date).recurringCategoryReserve).toBeCloseTo(amount);
+    }
+    st.profile.cycleFraction = 1;
+    let total = 0;
+    for (let i = 0; i < 100; i++) {
+      st.profile.cycleIndex = i;
+      total += categoryPlans(st, TODAY)[0]!.allocation;
+    }
+    expect(total).toBeCloseTo(100 * amount, 2);
+  },
+);
+it.each([null, 0, 20, 50])('reserves a card purchase once with %s bill coverage', (amount) => {
+  const st = budgetState(50);
+  const card = {...demoData(TODAY).cards[0]!, balance: 50, payInFull: true, purchaseReserve: 50};
+  st.cards = [card];
+  if (amount != null) st.bills = [makeBill({amount, cardId: card.id})];
+  expect(computeRunway(st, TODAY)).toMatchObject({
+    purchaseReserve: 50 - (amount ?? 0),
+    safe: 300,
+    effectivePerDay: 30,
+    cycleSurplus: 1500,
+  });
+  st.profile.primaryBalance -= 20;
+  card.balance = card.purchaseReserve = 30;
+  st.bills = [];
+  expect(computeRunway(st, TODAY)).toMatchObject({purchaseReserve: 30, safe: 300});
+});
+function revolving() {
+  return {
+    ...demoData(TODAY).cards[0]!,
+    balance: 8000,
+    apr: 24.99,
+    promoEnd: null,
+    minPay: 240,
+    payInFull: false,
+  };
+}
+it.each([
+  [240, 24.99, false],
+  [100, 24.99, true],
+  [100, 0, false],
+] as const)(
+  'warns on minimum %d at %d APR without inventing extra payments',
+  (minPay, apr, interestRisk) => {
+    const card = {...revolving(), minPay, apr};
+    const st = makeState({cards: [card], bills: [makeBill({amount: minPay, cardId: card.id})]});
+    expect(computeRunway(st, TODAY)).toMatchObject({
+      debtPayoff: 0,
+      minimumOnly: true,
+      interestRisk,
+      safe: 1000 - minPay,
+    });
+  },
+);
+it.each([
+  [340, 100],
+  [390, 100],
+  [440, 50],
+  [490, 0],
+])('nets optional extra against %d bill above installment and minimum', (amount, extra) => {
+  const card = {
+    ...revolving(),
+    extraPay: 100,
+    planInstallment: 100,
+    planMonthsLeft: 2,
+    purchaseReserve: 50,
+  };
+  const st = budgetState();
+  st.cards = [card];
+  st.bills = [makeBill({amount, cardId: card.id})];
+  expect(computeRunway(st, TODAY)).toMatchObject({
+    debtPayoff: extra,
+    purchaseReserve: amount === 340 ? 50 : 0,
+    minimumOnly: false,
+    cycleSurplus: 1060,
+  });
+});
+it('separates hard cash and a category-only plan gap', () => {
+  const st = budgetState(0, 100);
+  st.cats[0]!.budget = 150;
+  expect(computeRunway(st, TODAY)).toMatchObject({
+    cashAfterObligations: 100,
+    planGap: 50,
+    safe: -50,
+    effectivePerDay: -5,
+  });
+});
+it('does not invent a deficit from fractional cents when a paycheck exactly funds a plan', () => {
+  const st = budgetState();
+  st.profile.payAmount = 0.3;
+  st.bills = [makeBill({amount: 0.1})];
+  st.cats[0]!.budget = 0.2;
+  expect(computeRunway(st, TODAY)).toMatchObject({
+    cycleSurplus: 0,
+    overCommitted: false,
+    effectivePerDay: 0,
+  });
+});
+it('zero budgets are tracking only, including card liabilities without due dates', () => {
+  const st = budgetState(100);
+  st.cats[0]!.budget = 0;
+  st.cards = [{...revolving(), purchaseReserve: 50, dueDay: null}];
+  expect(computeRunway(st, TODAY)).toMatchObject({
+    safe: 450,
+    categoryReserve: 0,
+    recurringCategoryReserve: 0,
+    categories: [{over: 0}],
   });
 });
