@@ -36,6 +36,7 @@ async function wipeUser(): Promise<void> {
 
 beforeAll(async () => {
   await wipeUser();
+  await call('GET', '/me/state');
 });
 
 afterAll(async () => {
@@ -44,7 +45,6 @@ afterAll(async () => {
 });
 
 it('keeps the category and source after renames and counts one retried expense', async () => {
-  await call('GET', '/me/state');
   const {state} = await call('POST', '/reset-demo');
   const cat = state.cats.find((c) => c.name === 'Eating out')!;
   const body = {
@@ -182,4 +182,32 @@ it('reconciles bill on a card, repayment and undo against a linked monthly plan'
   const undo = async (id: string) => (await call('POST', `/bills/${id}/unpay`)).state;
   expect((await undo(payment.id)).cats[0].spent).toBe(120);
   expect((await undo(bill.id)).cats[0].spent).toBe(0);
+});
+
+it('reverses the seeded Spotify payment against checking', async () => {
+  const {state} = await call('POST', '/reset-demo');
+  const bill = state.bills.find((b) => b.name === 'Spotify')!;
+  expect(bill.paid).toBe(true);
+  const {state: after} = await call('POST', `/bills/${bill.id}/unpay`);
+  expect(after.bills.find((b) => b.id === bill.id)?.paid).toBe(false);
+  expect(after.txns.some((t) => t.label === 'Spotify')).toBe(false);
+  expect(after.profile.primaryBalance).toBeCloseTo(state.profile.primaryBalance + bill.amount);
+});
+
+it('includes goal transfers, loans and advances in current history after rollover', async () => {
+  const {state} = await call('POST', '/reset-demo');
+  const goal = state.goals[0];
+  const card = state.cards[0];
+  await prisma.profile.update({where: {userId: USER}, data: {cycleIndex: 1}});
+  await call('POST', `/goals/${goal.id}/set-aside`, {amount: 5, source: 'checking'});
+  await call('DELETE', `/goals/${goal.id}`);
+  await call('POST', '/loans', {who: 'Sam', amount: 10, dueDate: '2030-01-01'});
+  await call('POST', '/crunch/lock', {pausedGoalIds: [], cardId: card.id, advance: 20});
+  const history = await call('GET', '/history?cycle=current');
+  expect(history.state.txns.map((t) => t.label).sort()).toEqual([
+    `Advance from ${card.name}`,
+    'Loan from Sam',
+    `Returned from ${goal.name}`,
+    `Set aside → ${goal.name}`,
+  ]);
 });

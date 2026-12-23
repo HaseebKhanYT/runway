@@ -98,7 +98,7 @@ const MAX_TERM_MONTHS = 60;
  * cut it and the loop stops a few dollars of principal short and refuses a plan
  * the card could in fact carry.
  */
-const MAX_SIZING_PASSES = 20;
+const MAX_SIZING_PASSES = 24;
 
 /** Local-parts ISO date, matching how the server stamps a plan's due date. */
 function isoLocal(d: Date): string {

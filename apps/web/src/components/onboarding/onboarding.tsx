@@ -1,9 +1,15 @@
 'use client';
 
 import {useUser} from '@clerk/nextjs';
-import {maxDaysToPayday, nextPayProblem, toIsoDate, type Cadence} from '@runway/shared';
+import {
+  monthlyPlan,
+  maxDaysToPayday,
+  nextPayProblem,
+  toIsoDate,
+  type Cadence,
+} from '@runway/shared';
 import {parseAprInput} from '../../lib/apr-input';
-import {monthlyPlan, submitOnce} from '../../lib/category-ui';
+import {submitOnce} from '../../lib/category-ui';
 import {budgetWarning, categoryPlan, catRowProblem} from '../../lib/onboarding-budgets';
 import {CADENCE_LABELS, CADENCE_OPTIONS, formatMoney, ordinalSuffix} from '../../lib/format';
 import {useRef, useState} from 'react';

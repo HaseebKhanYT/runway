@@ -113,6 +113,8 @@ export interface CardReward {
 
 export interface Card {
   purchaseReserve?: number;
+  /** All settlements this cycle, independent of the history preview. */
+  cyclePayments?: {paid: number; months: number; reserveApplied: number};
   extraPay?: number;
   id: string;
   name: string;

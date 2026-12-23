@@ -80,6 +80,27 @@ export async function unpayBill(userId: string, billId: string): Promise<void> {
     const resolved = await resolveSource(tx, userId, payment.sourceId);
     if ((resolved.id ?? 'checking') !== payment.sourceId)
       reject('Original payment source no longer exists');
+    // A subsequent settlement on either side may have consumed the transferred
+    // reserve or relied on the minimum already paid. Balances alone cannot tell
+    // us that after new charges. Refuse ambiguous same-millisecond order too.
+    const affected = [bill.cardId, resolved.kind === 'card' ? resolved.id : null].filter(
+      (id): id is string => !!id,
+    );
+    if (
+      affected.length &&
+      (await tx.txn.findFirst({
+        where: {
+          userId,
+          cycleIndex,
+          kind: 'settlement',
+          cardId: {in: affected},
+          id: {not: payment.id},
+          postedAt: {gte: payment.postedAt},
+        },
+        select: {id: true},
+      }))
+    )
+      reject('Undo the later card settlement first');
     if (bill.cardId) {
       if (payment.cardId !== bill.cardId || resolved.id === bill.cardId) return;
       await tx.card.update({
@@ -94,13 +115,14 @@ export async function unpayBill(userId: string, billId: string): Promise<void> {
     }
     if (resolved.kind === 'card' && resolved.id) {
       const card = await tx.card.findFirstOrThrow({where: {id: resolved.id, userId}});
-      if (Number(card.balance) < amount) reject('Undo the funding card settlement first');
       const reserve = bill.cardId ? Number(payment.reserveApplied) : amount;
+      if (Number(card.balance) < amount || Number(card.purchaseReserve) < reserve)
+        reject('Undo the funding card settlement first');
       await tx.card.update({
         where: {id: resolved.id},
         data: {
           balance: {decrement: amount},
-          purchaseReserve: {decrement: Math.min(reserve, Number(card.purchaseReserve))},
+          purchaseReserve: {decrement: reserve},
           balanceUpdatedAt: new Date(),
         },
       });

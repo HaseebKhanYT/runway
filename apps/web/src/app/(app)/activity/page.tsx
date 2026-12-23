@@ -1,13 +1,12 @@
 'use client';
 
-import {type Txn} from '@runway/shared';
 import {formatShortDate, formatMoney} from '../../../lib/format';
 import {useSearchParams, useRouter} from 'next/navigation';
 import {Suspense, useState, useDeferredValue} from 'react';
 import {ActivityRow} from '../../../components/activity/activity-row';
 import ui from '../../../components/ui/ui.module.css';
 import {useAppState, useFlow, useHistory} from '../../../lib/queries';
-import {FILTERS} from '../../../lib/history';
+import {FILTERS, historyGroups} from '../../../lib/history';
 type Filter = (typeof FILTERS)[number];
 
 function dayLabel(off: number, today: Date): string {
@@ -47,14 +46,8 @@ function Activity() {
   const category = state.cats.find((c) => c.id === categoryId);
   const totals = history.data?.pages[0].totals;
   const windowLabel = `All activity · last ${totals?.days} days`;
-  const visible = history.data?.pages.flatMap((page) => page.txns) ?? [];
+  const groups = historyGroups(history.data?.pages ?? [], today);
   const deleted = trash.data?.pages.flatMap((page) => page.txns) ?? [];
-  const groups: {off: number; txns: Txn[]}[] = [];
-  for (const t of visible) {
-    const last = groups[groups.length - 1];
-    if (last && last.off === t.off) last.txns.push(t);
-    else groups.push({off: t.off, txns: [t]});
-  }
 
   const stat = (label: string, value: string, color: string, foot: string) => (
     <div
@@ -253,6 +246,7 @@ function Activity() {
                   <ActivityRow
                     key={t.id}
                     txn={t}
+                    today={today}
                     state={state}
                     last={i === group.txns.length - 1}
                   />

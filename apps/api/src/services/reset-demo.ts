@@ -52,8 +52,9 @@ export async function resetToDemoData(userId: string): Promise<void> {
       });
       cardIdMap.set(card.id, created.id);
     }
+    const paidBills = new Map<string, string>();
     for (const bill of demo.bills) {
-      await tx.bill.create({
+      const created = await tx.bill.create({
         data: {
           userId,
           name: bill.name,
@@ -65,6 +66,7 @@ export async function resetToDemoData(userId: string): Promise<void> {
           cardId: bill.cardId ? (cardIdMap.get(bill.cardId) ?? null) : null,
         },
       });
+      if (bill.paid) paidBills.set(bill.name, created.id);
     }
     const catIds = new Map<string, string>();
     for (const cat of demo.cats) {
@@ -89,9 +91,11 @@ export async function resetToDemoData(userId: string): Promise<void> {
           : txn.cat === 'Debt'
             ? 'settlement'
             : 'other';
-      await tx.txn.create({
+      const billId = kind === 'bill' ? paidBills.get(txn.label) : undefined;
+      const posting = await tx.txn.create({
         data: {
           userId,
+          billId,
           label: txn.label,
           kind,
           sourceId: 'checking',
@@ -102,6 +106,12 @@ export async function resetToDemoData(userId: string): Promise<void> {
           src: txn.src,
         },
       });
+      if (billId) {
+        await tx.bill.update({
+          where: {id: billId},
+          data: {paymentId: posting.id, payFrom: 'checking'},
+        });
+      }
     }
     for (const goal of demo.goals) {
       await tx.goal.create({

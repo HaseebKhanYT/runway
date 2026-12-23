@@ -1,13 +1,4 @@
-import {
-  computeRunway,
-  type AppState,
-  type Bill,
-  cyclesPerMonth,
-  round2,
-  type Cadence,
-  type Category,
-  type categoryPlans,
-} from '@runway/shared';
+import {computeRunway, type AppState, type Bill, type Category} from '@runway/shared';
 
 // React Query's pending flag doesn't cover a second click before the next render.
 export function submitOnce(guard: {current: boolean}, start: (retry: () => void) => void) {
@@ -16,15 +7,6 @@ export function submitOnce(guard: {current: boolean}, start: (retry: () => void)
   start(() => {
     guard.current = false;
   });
-}
-
-export function monthlyPlan(total: number, bills: number, pay: number, cadence: Cadence) {
-  const cycles = cyclesPerMonth(cadence);
-  return {
-    cost: total + bills,
-    income: pay * cycles,
-    perCycle: Math.round((total * 100) / cycles) / 100,
-  };
 }
 
 export function categoryFields(cat: Category) {
@@ -40,16 +22,6 @@ export function categoryProblem(cats: Category[], name: string, id?: string) {
     return 'That category already exists.';
   return null;
 }
-export function spendingPreview(plan: ReturnType<typeof categoryPlans>[number], amount: number) {
-  const left = round2(plan.remaining - amount);
-  return {
-    remaining: Math.max(0, left),
-    reserve: Math.max(0, round2(plan.reserve - amount)),
-    over: round2(plan.over + Math.max(0, -left)),
-    outside: Math.max(0, round2(amount - plan.reserve)),
-  };
-}
-
 export function budgetPreview(
   state: AppState,
   editing: Category | undefined,

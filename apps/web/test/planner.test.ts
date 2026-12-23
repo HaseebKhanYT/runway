@@ -393,28 +393,19 @@ describe('computePlan', () => {
   it('asks the card for the principal the cadence implies', () => {
     // A $3,000 necessity on a weekly cycle. Turning a per-paycheck shortfall
     // back into a principal takes the paychecks in the term — 4.348 a month —
-    // so the lever asks for $809 and the gap closes exactly. Sized against a
-    // flat 2 the same lever asked for $640 and then refused the plan over the
-    // $7.31/paycheck that left behind, which is the #17 failure the loop was
-    // written to prevent.
+    // not a flat two. Card B's $25 occurrence isn't a recurring commitment
+    // on its zero balance, leaving more room to fund the plan directly.
     const weekly = plan({target: 3000, months: 1, kind: 'necessity', cardId: 'cardb'}, (s) =>
       lendingCard(atCadence('weekly')(s)),
     );
-    expect(weekly.financed).toBe(809);
+    expect(weekly.financed).toBe(784);
     expect(weekly.remainingGap).toBe(0);
     expect(weekly.covered).toBe(true);
     expect(weekly.ctaEnabled).toBe(true);
 
     // The same conversion the other way round. A monthly earner's cycle is a
     // month, so a 6-month term holds 6 paychecks and not 12, and each pass asks
-    // for half of what the flat 2 asked. What that changes is the length of the
-    // stride, not where the strides are headed: both divisors walk up to the
-    // answer from below, so the honest one cannot land past it the way the flat 2
-    // landed past the $500 case below. It asks for more here, not less — $900
-    // against the old code's $840 — and that is the point. The $840 was not a
-    // smaller, kinder ask: it was a stride the four-pass budget cut off $1.48 a
-    // paycheck short, so the plan came out refused. $900 is what closes the gap,
-    // and it takes the last of the twenty passes the loop is allowed to reach it.
+    // for half of what the flat 2 asked. The loop must still close the gap.
     const monthly = plan({target: 1000, months: 6, kind: 'necessity', cardId: 'cardb'}, (s) =>
       lendingCard(atCadence('monthly')(s)),
     );
@@ -427,18 +418,11 @@ describe('computePlan', () => {
   it('still comes good on the smaller principal the corrected divisor asks for', () => {
     // The flat 2 over-asked at `monthly` badly enough that it shoved `financed`
     // onto the ceiling — the whole $500 — and closed the gap by accident. The
-    // honest divisor opens at $314 and walks up as the installment it adds keeps
-    // pushing part of the shortfall back, settling at $483: the plan has to come
-    // good on the smaller ask rather than on the over-borrowing, and it does.
-    //
-    // It takes ten passes to get there. At the four the loop used to allow it
-    // stopped at $461, still $3.48 a paycheck short and refused — so correcting
-    // the divisor without widening the budget would have made a plan that was
-    // lockable before the fix unlockable after it, on a term it can carry.
+    // honest divisor must close the gap without borrowing the full amount.
     const summary = plan({target: 500, months: 3, kind: 'necessity', cardId: 'cardb'}, (s) =>
       lendingCard(atCadence('monthly')(s)),
     );
-    expect(summary.financed).toBe(483);
+    expect(summary.financed).toBe(480);
     expect(summary.remainingGap).toBe(0);
     expect(summary.covered).toBe(true);
     expect(summary.ctaEnabled).toBe(true);

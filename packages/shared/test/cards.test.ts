@@ -1,5 +1,6 @@
 import {describe, expect, it} from 'vitest';
 import {
+  cardAllocation,
   cardPaymentDue,
   cardPaymentSplit,
   cardUsage,
@@ -316,5 +317,27 @@ describe('cardPaymentSplit', () => {
     expect(months).toBe(12);
     expect(balance).toBe(0);
     expect(monthsLeft).toBe(0);
+  });
+});
+
+it('allocates a split payment to one installment before purchases, without retiring a second', () => {
+  const card = makeCard({
+    balance: 850,
+    payInFull: false,
+    minPay: 100,
+    planInstallment: 50,
+    planMonthsLeft: 2,
+    purchaseReserve: 100,
+  });
+  const cycle = {paid: 150, months: 1, reserveApplied: 0};
+  expect(cardAllocation(card, cycle, 70)).toMatchObject({
+    reserveApplied: 70,
+    installments: 0,
+    extraPaid: 0,
+  });
+  expect(cardAllocation(card, cycle, 120)).toMatchObject({
+    reserveApplied: 100,
+    installments: 0,
+    extraPaid: 20,
   });
 });

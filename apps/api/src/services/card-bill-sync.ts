@@ -27,10 +27,11 @@ export async function cyclePayments(
 ) {
   const payments = await db.txn.findMany({
     where: {userId, cardId, cycleIndex, kind: 'settlement'},
-    select: {amount: true, installments: true},
+    select: {amount: true, installments: true, reserveApplied: true},
   });
   return {
     paid: round2(payments.reduce((sum, p) => sum - Number(p.amount), 0)),
+    reserveApplied: round2(payments.reduce((sum, p) => sum + Number(p.reserveApplied), 0)),
     months: payments.reduce((sum, p) => sum + p.installments, 0),
   };
 }

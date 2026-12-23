@@ -58,3 +58,46 @@ it('reconciles tied pages with hidden and prior cycle postings', async () => {
     await prisma.profile.deleteMany({where: {userId}});
   }
 });
+
+it('keeps legacy labels in Goals and Bills & subs across cursors', async () => {
+  const userId = randomUUID();
+  try {
+    await prisma.profile.create({data: {userId, cycleIndex: 1}});
+    const rows = [
+      ['bill', 'Food'],
+      ['other', 'Goals'],
+      ['expense', 'Bills'],
+      ['legacy', 'Bills'],
+      ['expense', 'Goals'],
+      ['legacy', 'Goals'],
+      ['legacy', 'Debt'],
+      ['legacy', 'Subscription'],
+    ];
+    await prisma.txn.createMany({
+      data: rows.map(([kind, cat], i) => ({
+        userId,
+        kind,
+        cat,
+        amount: -1,
+        postedAt: new Date(2025, 0, 10 - i),
+        label: `${kind}:${cat}`,
+      })),
+    });
+    const page = async (filter: string, cursor = '') => {
+      const query = new URLSearchParams({filter, limit: '2'});
+      if (cursor) query.set('cursor', cursor);
+      const response = await app.request(`/history?${query}`, {headers: {'x-dev-user': userId}});
+      expect(response.status).toBe(200);
+      return (await response.json()) as Awaited<ReturnType<typeof loadHistory>>;
+    };
+    const first = await page('Bills & subs');
+    expect(first.txns.map((t) => t.label)).toEqual(['bill:Food', 'legacy:Bills']);
+    const second = await page('Bills & subs', first.nextCursor!);
+    expect(second.txns.map((t) => t.label)).toEqual(['legacy:Debt', 'legacy:Subscription']);
+    expect(second.nextCursor).toBeNull();
+    expect((await page('Goals')).txns.map((t) => t.label)).toEqual(['other:Goals', 'legacy:Goals']);
+  } finally {
+    await prisma.txn.deleteMany({where: {userId}});
+    await prisma.profile.deleteMany({where: {userId}});
+  }
+});

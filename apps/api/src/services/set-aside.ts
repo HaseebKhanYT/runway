@@ -1,4 +1,5 @@
 import {prisma} from '../lib/db';
+import {lockProfile} from './ledger';
 import {adjustCashSource, resolveSource} from './payment-source';
 
 /** Manual "+ Set aside now" on a goal — cash sources only. */
@@ -9,6 +10,7 @@ export async function setAsideForGoal(
   source: string,
 ): Promise<void> {
   await prisma.$transaction(async (tx) => {
+    const {cycleIndex} = await lockProfile(tx, userId);
     const goal = await tx.goal.findFirst({where: {id: goalId, userId}});
     if (!goal) return;
     const resolved = await resolveSource(tx, userId, source);
@@ -18,6 +20,7 @@ export async function setAsideForGoal(
     await tx.txn.create({
       data: {
         userId,
+        cycleIndex,
         label: `Set aside → ${goal.name}`,
         amount: -amount,
         cat: 'Goals',

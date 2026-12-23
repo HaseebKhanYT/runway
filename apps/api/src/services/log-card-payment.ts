@@ -1,5 +1,5 @@
 import type {Bill} from '@prisma/client';
-import {cardPaymentSplit, round2} from '@runway/shared';
+import {cardAllocation, round2} from '@runway/shared';
 import {prisma, type PrismaTx} from '../lib/db';
 import {cardMathFields, cyclePayments, syncCardBill} from './card-bill-sync';
 import {lockProfile} from './ledger';
@@ -28,24 +28,18 @@ export async function settleCard(
   source: string,
   bill: Bill | null,
 ) {
-  if (bill?.paid || source === cardId) return;
+  if (source === cardId) return;
   const card = await tx.card.findFirst({where: {id: cardId, userId}});
   if (!card) return;
   const applied = Math.min(round2(amount), Number(card.balance));
   if (applied <= 0) return;
   const resolved = await resolveSource(tx, userId, source);
   const sourceId = resolved.id ?? 'checking';
-  const reserveApplied = Math.min(applied, Number(card.purchaseReserve));
-  const {paid, months} = await cyclePayments(tx, userId, cardId, cycleIndex);
-  const fields = cardMathFields(card);
-  const basis = {
-    ...fields,
-    balance: round2(fields.balance + paid),
-    planMonthsLeft: fields.planMonthsLeft + months,
-  };
-  const installments = Math.max(
-    0,
-    cardPaymentSplit(basis, round2(paid + applied)).installments - months,
+  const cycle = await cyclePayments(tx, userId, cardId, cycleIndex);
+  const {reserveApplied, installments} = cardAllocation(
+    {...cardMathFields(card), purchaseReserve: Number(card.purchaseReserve)},
+    cycle,
+    applied,
   );
   await tx.card.update({
     where: {id: cardId},
@@ -85,7 +79,7 @@ export async function settleCard(
       installments,
     },
   });
-  if (bill && applied >= Math.min(Number(bill.amount), Number(card.balance))) {
+  if (bill && !bill.paid && applied >= Math.min(Number(bill.amount), Number(card.balance))) {
     await tx.bill.update({
       where: {id: bill.id},
       data: {paid: true, payFrom: sourceId, paymentId: payment.id},

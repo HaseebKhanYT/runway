@@ -27,7 +27,7 @@ export async function loadState(userId: string, db: PrismaTx = prisma): Promise<
     const groups = await db.txn.groupBy({by: ['categoryId'], where, _sum: {amount: true}});
     return new Map(groups.map((g) => [g.categoryId, -toNumber(g._sum.amount) || 0]));
   };
-  const [spent, hiddenSpent, accounts, bills, cats, txns, deletedTxns, goals, cards] =
+  const [spent, hiddenSpent, accounts, bills, cats, txns, deletedTxns, goals, cards, settlements] =
     await Promise.all([
       sums(spending),
       sums({...spending, OR: [{deletedAt: {not: null}}, {purged: true}]}),
@@ -46,9 +46,24 @@ export async function loadState(userId: string, db: PrismaTx = prisma): Promise<
       }),
       db.goal.findMany({where: {userId}, orderBy: [{name: 'asc'}, {id: 'asc'}]}),
       db.card.findMany({where: {userId}, orderBy: [{balance: 'desc'}, {id: 'desc'}]}),
+      db.txn.groupBy({
+        by: ['cardId'],
+        where: {userId, cycleIndex: profile.cycleIndex, kind: 'settlement'},
+        _sum: {amount: true, installments: true, reserveApplied: true},
+      }),
     ]);
+  const payments = new Map(
+    settlements.map(({cardId, _sum}) => [
+      cardId,
+      {
+        paid: -toNumber(_sum.amount),
+        months: _sum.installments ?? 0,
+        reserveApplied: toNumber(_sum.reserveApplied),
+      },
+    ]),
+  );
   return serializeState(
-    {spent, hiddenSpent, profile, accounts, bills, cats, txns, deletedTxns, goals, cards},
+    {payments, spent, hiddenSpent, profile, accounts, bills, cats, txns, deletedTxns, goals, cards},
     today,
   );
 }
@@ -75,6 +90,7 @@ function daysFromToday(postedAt: Date, today: Date): number {
 }
 
 interface Rows {
+  payments: Map<string | null, AppState['cards'][number]['cyclePayments']>;
   spent: Map<string | null, number>;
   hiddenSpent: Map<string | null, number>;
   profile: Profile;
@@ -90,6 +106,7 @@ interface Rows {
 /** Prisma rows -> the wire AppState consumed by web and shared math. */
 function serializeState(rows: Rows, today: Date): AppState {
   const {profile} = rows;
+  const fallback = rows.cats.find((c) => c.locked)?.id ?? null;
   const serialize = txnSerializer(rows, today);
   return {
     profile: {
@@ -122,7 +139,7 @@ function serializeState(rows: Rows, today: Date): AppState {
       const due = isoDate(b.dueDate) ?? '1970-01-01';
       return {
         id: b.id,
-        categoryId: b.categoryId,
+        categoryId: b.categoryId ?? (b.cardId ? null : fallback),
         name: b.name,
         amount: toNumber(b.amount),
         kind: b.kind as AppState['bills'][number]['kind'],
@@ -168,6 +185,7 @@ function serializeState(rows: Rows, today: Date): AppState {
       name: c.name,
       apr: toNumber(c.apr),
       purchaseReserve: toNumber(c.purchaseReserve),
+      cyclePayments: rows.payments.get(c.id),
       extraPay: toNumber(c.extraPay),
       limit: toNumber(c.limit),
       balance: toNumber(c.balance),

@@ -1,6 +1,7 @@
 'use client';
 
 import {type AppState, type Txn} from '@runway/shared';
+import {pendingRefund, submitRefund, type RefundRequest} from '../../lib/refund-request';
 import {canRefile, refundable} from '../../lib/history';
 import {catHue} from '../../lib/category-colors';
 import {formatShortDate, formatMoney} from '../../lib/format';
@@ -17,15 +18,16 @@ function whenLabel(off: number, today: Date): string {
 export function ActivityRow({
   txn,
   state,
+  today = new Date(),
   last = false,
 }: {
   txn: Txn;
   state: AppState;
+  today?: Date;
   last?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [picking, setPicking] = useState(false);
-  const today = new Date();
   const hue = state.cats.find((c) => c.id === txn.categoryId)?.color ?? catHue(txn.cat, state.cats);
 
   const recat = useFlow<string>((categoryId) => ({
@@ -252,6 +254,9 @@ export function ActivityRow({
             <small>Delete hides this record only. It doesn’t reverse spending or balances.</small>
           )}
           {recat.isError && <small role="alert">Couldn’t change category. Try again.</small>}
+          {!txn.sourceId && txn.amount < 0 && (txn.kind === 'legacy' || txn.kind === 'expense') && (
+            <small>Refund unavailable: this purchase has no recorded payment source.</small>
+          )}
           {refundable(txn) > 0 && <Refund key={txn.refunded} txn={txn} />}
           {picking && (
             <span style={{display: 'flex', flexWrap: 'wrap', gap: 6, width: '100%'}}>
@@ -287,24 +292,26 @@ export function ActivityRow({
 }
 function Refund({txn}: {txn: Txn}) {
   const max = refundable(txn);
-  const [amount, setAmount] = useState(max.toFixed(2));
-  const request = useRef<{amount: number; requestId: string} | null>(null);
-  const refund = useFlow<{amount: number; requestId: string}>((json) => ({
+  const [pending, setPending] = useState(() => pendingRefund(txn.id));
+  const [amount, setAmount] = useState(() => (pending?.amount ?? max).toFixed(2));
+  const refund = useFlow<RefundRequest>((json) => ({
     path: `/transactions/${txn.id}/refund`,
     json,
   }));
   return (
     <details style={{width: '100%', fontSize: 13}}>
-      <summary style={{cursor: 'pointer'}}>Record refund · up to {formatMoney(max)}</summary>
+      <summary style={{cursor: 'pointer'}}>
+        {pending ? 'Retry pending refund' : `Record refund · up to ${formatMoney(max)}`}
+      </summary>
       <form
         style={{display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8}}
         onSubmit={(e) => {
           e.preventDefault();
           if (refund.isPending) return;
-          // Reuse the same request for retries after an uncertain network response.
-          if (request.current?.amount !== Number(amount))
-            request.current = {amount: Number(amount), requestId: crypto.randomUUID()};
-          refund.mutate(request.current);
+          void submitRefund(txn.id, Number(amount), refund.mutateAsync, pending).then(
+            () => setPending(null),
+            () => setPending(pendingRefund(txn.id)),
+          );
         }}
       >
         <small>
@@ -315,14 +322,15 @@ function Refund({txn}: {txn: Txn}) {
           type="number"
           step="0.01"
           min="0.01"
-          max={max}
+          max={pending?.amount ?? max}
+          readOnly={!!pending}
           required
           value={amount}
           disabled={refund.isPending}
           onChange={(e) => setAmount(e.target.value)}
         />
         <button type="submit" disabled={refund.isPending}>
-          Confirm refund
+          {pending ? 'Retry same refund' : 'Confirm refund'}
         </button>
         {refund.isError && (
           <span role="alert">Couldn’t confirm the refund. Check activity before retrying.</span>

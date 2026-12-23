@@ -40,9 +40,9 @@ function filterWhere(filter: z.infer<typeof historyQuery>['filter']): Prisma.Txn
     case 'Money in':
       return {amount: {gt: 0}};
     case 'Bills & subs':
-      return {kind: 'bill'};
+      return {OR: [{kind: 'bill'}, {kind: 'legacy', cat: {in: ['Bills', 'Subscription', 'Debt']}}]};
     case 'Goals':
-      return {kind: 'other', cat: 'Goals'};
+      return {kind: {in: ['other', 'legacy']}, cat: 'Goals'};
     case 'Refunds':
       return {kind: 'refund'};
     case 'Needs review':
@@ -89,7 +89,7 @@ async function historySnapshot(userId: string, input: z.infer<typeof historyQuer
     deletedAt: trash ? {not: null} : null,
     ...(categoryId || cycle ? {cycleIndex: profile.cycleIndex} : {}),
     ...(categoryId ? {categoryId, kind: {in: spendKinds}} : {}),
-    ...filterWhere(filter),
+    AND: [filterWhere(filter)],
     ...(q ? {label: {contains: q.replace(/[\\%_]/g, '\\$&'), mode: 'insensitive'}} : {}),
     // The anchor need not still exist (trash, purge, or refile between pages).
     ...(cursor

@@ -1,7 +1,7 @@
 'use client';
 
-import {categoryFields, spendingPreview} from '../../lib/category-ui';
-import {computeRunway, type AppState} from '@runway/shared';
+import {categoryFields} from '../../lib/category-ui';
+import {spendingPreview, computeRunway, type AppState} from '@runway/shared';
 import {formatMoney} from '../../lib/format';
 import {useState} from 'react';
 import {useFlow} from '../../lib/queries';

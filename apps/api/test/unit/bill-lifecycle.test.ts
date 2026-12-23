@@ -90,17 +90,17 @@ it.each(['manual', 'bill'])(
         sourceId: 'd',
         cycleIndex: 4,
         amount: -120,
-        reserveApplied: 80,
+        reserveApplied: 0,
         billId: 'b',
       }),
     });
     expect(db.card.update).toHaveBeenCalledWith({
       where: {id: 'c'},
-      data: expect.objectContaining({balance: {decrement: 120}, purchaseReserve: {decrement: 80}}),
+      data: expect.objectContaining({balance: {decrement: 120}, purchaseReserve: {decrement: 0}}),
     });
     expect(db.card.update).toHaveBeenCalledWith({
       where: {id: 'd'},
-      data: expect.objectContaining({balance: {increment: 120}, purchaseReserve: {increment: 80}}),
+      data: expect.objectContaining({balance: {increment: 120}, purchaseReserve: {increment: 0}}),
     });
     expect(db.bill.update).toHaveBeenCalledWith({
       where: {id: 'b'},

@@ -457,3 +457,42 @@ it('zero budgets are tracking only, including card liabilities without due dates
     categories: [{over: 0}],
   });
 });
+
+it('covers a legacy null bill from the locked category now and in future cycles', () => {
+  const st = budgetState();
+  Object.assign(st.cats[0]!, {locked: true, budget: 100});
+  st.bills = [makeBill({amount: 40, categoryId: null})];
+  expect(computeRunway(st, TODAY)).toMatchObject({
+    safe: 400,
+    recurringCategoryReserve: 60,
+    categories: [{pending: 40}],
+  });
+});
+
+it('projects the repayment rule, not a partial or frozen occurrence', () => {
+  const st = budgetState();
+  st.cats = [];
+  st.profile.payAmount = 1000;
+  const card = {...revolving(), minPay: 160};
+  st.cards = [card];
+  st.bills = [makeBill({amount: 110, cardId: card.id})];
+  expect(computeRunway(st, TODAY)).toMatchObject({safe: 390, cycleSurplus: 840});
+  st.bills[0]!.paid = true;
+  expect(computeRunway(st, TODAY)).toMatchObject({safe: 500, cycleSurplus: 840});
+  Object.assign(card, {balance: 0, payInFull: true});
+  expect(computeRunway(st, TODAY).cycleSurplus).toBe(1000);
+});
+
+it('does not subtract a paid minimum twice when capping current extra at remaining debt', () => {
+  const st = budgetState();
+  const card = {
+    ...revolving(),
+    balance: 100,
+    minPay: 100,
+    extraPay: 100,
+    cyclePayments: {paid: 100, months: 0, reserveApplied: 0},
+  };
+  st.cards = [card];
+  st.bills = [makeBill({amount: 100, paid: true, cardId: card.id})];
+  expect(computeRunway(st, TODAY)).toMatchObject({debtPayoff: 100, recurringDebtPayoff: 0});
+});

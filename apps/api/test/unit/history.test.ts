@@ -81,7 +81,8 @@ it('pages ties by id, resolves labels, and keeps the headline independent of cat
       userId: 'u',
       categoryId: 'c',
       cycleIndex: 5,
-      kind: {in: ['expense', 'bill']},
+      kind: {in: ['expense', 'bill', 'refund']},
+      AND: [{kind: {in: ['expense', 'bill']}, amount: {lt: 0}}],
       OR: [{postedAt: {lt: postedAt}}, {postedAt, id: {lt: 'z'}}],
     },
   });

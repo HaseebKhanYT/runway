@@ -42,10 +42,15 @@ it('validates bill defaults against the locked owner, and allows clearing them',
   expect(tx.bill.create).toHaveBeenCalledWith({
     data: expect.objectContaining({categoryId: 'music'}),
   });
+  ledger.categoryFor.mockResolvedValue({id: 'fallback'});
+  await request('PATCH', '/bills/b', {name: 'Radio Plus'});
+  expect(tx.bill.updateMany.mock.calls.at(-1)?.[0].data).not.toHaveProperty('categoryId');
+  await request('POST', '/bills', {name: 'Music', amount: 40, kind: 'subscription', dueDay: 4});
+  expect(tx.bill.create.mock.calls.at(-1)?.[0].data.categoryId).toBe('fallback');
   await request('PATCH', '/bills/b', {categoryId: null});
   expect(tx.bill.updateMany).toHaveBeenCalledWith({
     where: {id: 'b', userId: 'u', cardId: null},
-    data: {categoryId: null},
+    data: {categoryId: 'fallback'},
   });
 });
 

@@ -2,14 +2,12 @@ import {expect, it, vi} from 'vitest';
 import {demoData} from '@runway/shared';
 import {
   submitOnce,
-  monthlyPlan,
   budgetPreview,
   billCategory,
   paymentFields,
   categoryFields,
   categoryLink,
   categoryProblem,
-  spendingPreview,
 } from '../src/lib/category-ui';
 
 it('blocks synchronous reentry until a failure allows retry', () => {
@@ -23,14 +21,6 @@ it('blocks synchronous reentry until a failure allows retry', () => {
   expect(start).toHaveBeenCalledTimes(2);
 });
 
-it('compares monthly costs with monthly income, not a single check', () => {
-  expect(monthlyPlan(300, 500, 600, 'semimonthly')).toEqual({
-    cost: 800,
-    income: 1200,
-    perCycle: 150,
-  });
-});
-
 const today = new Date('2026-04-02T12:00Z');
 const state = demoData(today);
 const food = {...state.cats[0]!, id: 'old/id', name: 'Food', spent: 20, budget: 200};
@@ -40,15 +30,6 @@ it('uses the current name with the stable id even if the old name was reused', (
   expect(categoryProblem([food], ' food ')).toBeTruthy();
   expect(categoryProblem([food], ' Food ', food.id)).toBeNull();
 });
-it('shows expense impact on the uncovered reserve and distinguishes overages', () => {
-  const plan = {allocation: 100, remaining: 80, pending: 50, reserve: 30, over: 0, id: food.id};
-  expect(spendingPreview(plan, 40)).toEqual({remaining: 40, reserve: 0, over: 0, outside: 10});
-  expect(spendingPreview(plan, 90).over).toBe(10);
-  expect(spendingPreview({...plan, reserve: 0.3, remaining: 0.3, pending: 0}, 0.1).reserve).toBe(
-    0.2,
-  );
-});
-
 it('recalculates runway without changing the original budget and accounts for bill overlap', () => {
   const draft = {
     ...state,
