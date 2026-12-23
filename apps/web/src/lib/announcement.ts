@@ -5,7 +5,7 @@ import type {ViewModel} from './view-model';
  *
  * The trigger is deliberately narrower than `AppState` identity. Every mutating
  * endpoint returns a fresh state, so keying on the state would announce a
- * category rename — which moves no money — as loudly as a paid bill. These four
+ * category rename — which moves no money — as loudly as a paid bill. These
  * fields are the whole of what the shell says out loud plus the two figures
  * behind it: the per-day pace, the pooled balance, what is safe before payday
  * and what the goals hold back.
@@ -17,7 +17,16 @@ import type {ViewModel} from './view-model';
  * reproduction.
  */
 export function moneySignature(vm: ViewModel): string {
-  return [vm.perDayF, vm.balanceF, vm.runway.safe, vm.runway.setAside].join('|');
+  return [
+    vm.perDayF,
+    vm.balanceF,
+    vm.runway.safe,
+    vm.runway.setAside,
+    vm.runway.purchaseReserve,
+    vm.runway.debtPayoff,
+    vm.runway.categoryReserve,
+    vm.runway.cycleSurplus,
+  ].join('|');
 }
 
 /**

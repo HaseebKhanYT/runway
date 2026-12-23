@@ -1,6 +1,9 @@
 import type {Cadence} from './cycles';
 
 export interface Profile {
+  cycleIndex?: number;
+  cycleStart?: string;
+  cycleFraction?: number;
   name: string;
   email: string;
   cadence: Cadence;
@@ -28,6 +31,8 @@ export interface Account {
 export type BillKind = 'survival' | 'subscription' | 'debt';
 
 export interface Bill {
+  categoryId?: string | null;
+  paymentId?: string | null;
   id: string;
   name: string;
   amount: number;
@@ -40,6 +45,7 @@ export interface Bill {
   dueDate: string;
   cycle: 'monthly' | 'yearly';
   paid: boolean;
+  canUnpay?: boolean;
   /** 'checking' | account id | card id. */
   payFrom: string | null;
   /** Set when this bill IS a card's payment. */
@@ -50,6 +56,7 @@ export interface Bill {
 }
 
 export interface Category {
+  hiddenSpent?: number;
   id: string;
   name: string;
   budget: number;
@@ -60,6 +67,13 @@ export interface Category {
 }
 
 export interface Txn {
+  categoryId?: string | null;
+  kind?: string;
+  cycleIndex?: number;
+  sourceId?: string | null;
+  refunded?: number;
+  originalId?: string | null;
+  needsReview?: boolean;
   id: string;
   label: string;
   /** Signed: negative = money out. */
@@ -99,6 +113,12 @@ export interface CardReward {
 }
 
 export interface Card {
+  purchaseReserve?: number;
+  /** Latest visible settlement if it is not the bill confirmation. */
+  manualPayment?: {id: string; amount: number; postedAt: string};
+  /** All settlements this cycle, independent of the history preview. */
+  cyclePayments?: {paid: number; months: number; reserveApplied: number};
+  extraPay?: number;
   id: string;
   name: string;
   apr: number;

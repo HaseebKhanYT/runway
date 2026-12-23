@@ -1,7 +1,8 @@
 'use client';
 
 import {type AppState} from '@runway/shared';
-import {useState} from 'react';
+import {submitOnce} from '../../lib/category-ui';
+import {useRef, useState} from 'react';
 import {formatMoney} from '../../lib/format';
 import {useFlow} from '../../lib/queries';
 import {buildViewModel} from '../../lib/view-model';
@@ -18,22 +19,30 @@ export function PaydayModal({state}: {state: AppState}) {
   // with it would only make the user clear it before they can type.
   const [amountRaw, setAmountRaw] = useState(vm.noIncome ? '' : String(state.profile.payAmount));
 
+  const confirming = useRef(false);
+  const [expectedCycle] = useState(state.profile.cycleIndex);
   const confirm = useFlow<number>((amount) => ({
     path: '/payday/confirm',
-    json: {amount},
+    json: {amount, expectedCycle},
   }));
 
   const run = (amount: number) => {
     if (amount <= 0 || confirm.isPending) return;
-    confirm.mutate(amount, {onSuccess: () => closeModal()});
+    submitOnce(confirming, (retry) =>
+      confirm.mutate(amount, {onSuccess: closeModal, onError: retry}),
+    );
   };
 
   return (
     <Modal onClose={closeModal} width="min(380px,100%)">
       <ModalTitle title="Payday" onClose={closeModal} />
       <div style={{fontSize: 12.5, color: 'var(--muted)', marginBottom: 14}}>
-        Runway can&apos;t see your bank — did the paycheck land?
+        Runway can&apos;t see your bank — did the paycheck land? Confirming starts a new spending
+        cycle.
       </div>
+      {confirm.isError && (
+        <p role="alert">Could not confirm payday. Refresh to check your cycle before retrying.</p>
+      )}
       {!editing ? (
         <div style={{display: 'flex', flexDirection: 'column', gap: 8}}>
           {/*

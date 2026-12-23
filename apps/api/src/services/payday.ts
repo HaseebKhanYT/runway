@@ -1,20 +1,27 @@
+import {lockProfile} from './ledger';
 import {goalPerPaycheck, parseCadence} from '@runway/shared';
 import {prisma} from '../lib/db';
 import {advanceCycle, parseIsoDateUtc} from '../lib/dates';
 import {syncCardBill} from './card-bill-sync';
 
 /** Payday: goals fund first, one-time bills drop, the cycle resets (catalog §2.2). */
-export async function confirmPayday(userId: string, amount: number): Promise<void> {
+export async function confirmPayday(
+  userId: string,
+  amount: number,
+  expectedCycle?: number,
+): Promise<void> {
   const today = new Date();
   await prisma.$transaction(async (tx) => {
-    const profile = await tx.profile.findUniqueOrThrow({where: {userId}});
+    const profile = await lockProfile(tx, userId);
+    if (expectedCycle !== undefined && expectedCycle !== profile.cycleIndex) return;
+    const cycleIndex = profile.cycleIndex + 1;
     // Parsed once, before anything is written: this transaction both funds
     // goals per paycheck and rolls the payday forward by one cycle, and a
     // cadence the math cannot read must stop it before either happens.
     const cadence = parseCadence(profile.cadence);
     await tx.profile.update({
       where: {userId},
-      data: {primaryBalance: {increment: amount}},
+      data: {cycleIndex, cycleStart: today, cycleFraction: 1, primaryBalance: {increment: amount}},
     });
     await tx.txn.create({
       data: {
@@ -23,6 +30,8 @@ export async function confirmPayday(userId: string, amount: number): Promise<voi
         amount,
         cat: 'Income',
         postedAt: today,
+        cycleIndex,
+        sourceId: 'checking',
         src: profile.primaryName,
       },
     });
@@ -72,6 +81,8 @@ export async function confirmPayday(userId: string, amount: number): Promise<voi
           amount: -put,
           cat: 'Goals',
           postedAt: today,
+          cycleIndex,
+          sourceId: 'checking',
           src: profile.primaryName,
         },
       });
@@ -85,7 +96,7 @@ export async function confirmPayday(userId: string, amount: number): Promise<voi
 
     // One-time (loan/personal) bills that were paid drop; everything else resets.
     await tx.bill.deleteMany({where: {userId, oneTime: true, paid: true}});
-    await tx.bill.updateMany({where: {userId}, data: {paid: false}});
+    await tx.bill.updateMany({where: {userId}, data: {paid: false, paymentId: null}});
 
     if (profile.nextPay) {
       const iso = profile.nextPay.toISOString().slice(0, 10);

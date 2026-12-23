@@ -1,6 +1,8 @@
 'use client';
 
-import {type AppState} from '@runway/shared';
+import Link from 'next/link';
+import {categoryLink} from '../../lib/category-ui';
+import {computeRunway, type AppState} from '@runway/shared';
 import {categoryBarPct} from '../../lib/category-bar';
 import {formatMoney} from '../../lib/format';
 import {useEffect, useRef, useState} from 'react';
@@ -10,6 +12,8 @@ import ui from '../ui/ui.module.css';
 
 /** Spending categories panel (catalog §1.1D). */
 export function CategoriesPanel({state}: {state: AppState}) {
+  const today = new Date();
+  const runway = computeRunway(state, today);
   const {openModal} = useModals();
   const [manage, setManage] = useState(false);
   const remove = useFlow<string>((id) => ({path: `/categories/${id}`, method: 'DELETE'}));
@@ -66,10 +70,26 @@ export function CategoriesPanel({state}: {state: AppState}) {
         </button>
       </div>
       <div style={{display: 'flex', flexDirection: 'column', gap: 13}}>
+        <div className={ui.planDetail}>
+          This cycle ·{' '}
+          {state.profile.cycleStart
+            ? `${new Date(state.profile.cycleStart).toLocaleDateString()} – ${today.toLocaleDateString()}`
+            : 'Start unknown · history may be incomplete'}
+          <div>
+            Daily spending excludes {formatMoney(runway.categoryReserve)} reserved beyond bills.
+          </div>
+          {runway.safe < 0 && (
+            <strong style={{color: 'var(--danger)'}}>
+              Plan short by {formatMoney(-runway.safe)}. Targets are not available cash.
+            </strong>
+          )}
+        </div>
+        {remove.isError && <div role="alert">Could not delete category.</div>}
         {state.cats.map((cat) => {
-          const over = cat.budget > 0 && cat.spent > cat.budget;
+          const plan = runway.categories.find((p) => p.id === cat.id)!;
+          const over = plan.over > 0;
           const armed = armedId === cat.id;
-          const pct = categoryBarPct(cat.spent, cat.budget);
+          const pct = categoryBarPct(cat.spent, plan.allocation);
           return (
             <div key={cat.id}>
               <div
@@ -89,9 +109,20 @@ export function CategoriesPanel({state}: {state: AppState}) {
                     flex: 'none',
                   }}
                 />
-                <span style={{fontSize: 13.5, fontWeight: 600, flex: 1, minWidth: 0}}>
+                <Link
+                  href={categoryLink(cat.id)}
+                  style={{
+                    fontSize: 13.5,
+                    fontWeight: 600,
+                    flex: 1,
+                    minWidth: 0,
+                    overflowWrap: 'anywhere',
+                    color: 'inherit',
+                    textDecoration: 'underline',
+                  }}
+                >
                   {cat.name}
-                </span>
+                </Link>
                 {manage ? (
                   <span style={{display: 'flex', gap: 10, alignItems: 'center'}}>
                     <button
@@ -144,9 +175,26 @@ export function CategoriesPanel({state}: {state: AppState}) {
                     }}
                   >
                     {cat.budget > 0
-                      ? `${formatMoney(cat.spent)} / ${formatMoney(cat.budget)}`
+                      ? over
+                        ? `${formatMoney(plan.over)} over`
+                        : `${formatMoney(plan.reserve)} ${runway.safe < 0 ? 'planned beyond bills' : 'available beyond bills'}`
                       : `${formatMoney(cat.spent)} spent`}
                   </span>
+                )}
+              </div>
+              <div className={ui.planDetail}>
+                {cat.budget > 0 ? (
+                  <>
+                    {formatMoney(cat.budget)}/month · {formatMoney(plan.allocation)} this cycle
+                    <br />
+                    {formatMoney(cat.spent)} spent · {formatMoney(plan.remaining)} remaining ·{' '}
+                    {formatMoney(plan.pending)} pending bills
+                  </>
+                ) : (
+                  <>Tracking only · {formatMoney(plan.pending)} pending bills</>
+                )}
+                {!!cat.hiddenSpent && (
+                  <div>Includes {formatMoney(cat.hiddenSpent)} hidden spending</div>
                 )}
               </div>
               <div

@@ -220,6 +220,31 @@ it is set at all.
 
 ## Deployment
 
+### Category ledger cutover and rollback
+
+The ledger migration is a **one-way compatibility boundary**. Do not serve
+an older API against the migrated database, even read-only. The cutover
+renames `Txn` to `LedgerPosting` without a compatibility view, so old
+Activity and restore queries fail rather than exposing purged rows. Keep
+old connections drained: that guard is not a substitute for stopping other
+writes or clearing prepared statements before the migration.
+
+1. Rehearse on a populated staging copy. Put the app in maintenance mode,
+   drain all traffic and workers, and disable the previous deployment's
+   database access. Verify no old sessions remain. Take a restorable backup
+   and record the write cutoff before running migrations.
+2. Apply migrations with the new release. Verify migration status, compare
+   balances and row counts to the backup, and check legacy review flags,
+   payment links and hidden-record visibility. Test a payment and undo on
+   staging. Open traffic only to the matching API and web builds.
+3. If deployment fails, keep traffic frozen. Before any new writes, revert
+   both database and application together from the verified cutoff. After
+   new writes, preserve a second snapshot and roll forward with a compatible
+   build. Never point an old reader at live ledger data or blindly restore
+   the old backup over newer payments. If recovery requires a restore,
+   reconcile every post-cutoff entry, balance, cycle, payment link and purge
+   on an isolated copy first. Do not reopen until reconciliation succeeds.
+
 `apps/web` → Vercel. `apps/api` + Postgres → Railway. Each has two environments,
 driven by branch:
 

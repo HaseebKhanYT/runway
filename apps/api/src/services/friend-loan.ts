@@ -1,4 +1,5 @@
 import {prisma} from '../lib/db';
+import {lockProfile} from './ledger';
 import {parseIsoDateUtc} from '../lib/dates';
 
 /** Friend loan: cash today, a "Pay back" debt bill on the runway (catalog §1.10). */
@@ -9,7 +10,7 @@ export async function recordFriendLoan(
   dueDate: string,
 ): Promise<void> {
   await prisma.$transaction(async (tx) => {
-    const profile = await tx.profile.findUniqueOrThrow({where: {userId}});
+    const {cycleIndex, primaryName} = await lockProfile(tx, userId);
     await tx.profile.update({
       where: {userId},
       data: {primaryBalance: {increment: amount}},
@@ -17,11 +18,13 @@ export async function recordFriendLoan(
     await tx.txn.create({
       data: {
         userId,
+        cycleIndex,
         label: `Loan from ${who}`,
         amount,
         cat: 'Income',
         postedAt: new Date(),
-        src: profile.primaryName,
+        sourceId: 'checking',
+        src: primaryName,
       },
     });
     await tx.bill.create({

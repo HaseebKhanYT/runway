@@ -37,6 +37,17 @@ export function Hero({vm}: {vm: ViewModel}) {
         {vm.heroNumber}
       </div>
       <div style={{fontSize: 13.5, color: 'var(--on-dark-muted)', marginTop: 4}}>{vm.heroSub}</div>
+      <Breakdown vm={vm} />
     </div>
+  );
+}
+export function Breakdown({vm}: {vm: ViewModel}) {
+  return (
+    <details style={{marginTop: 12, fontSize: 14, lineHeight: 1.6}}>
+      <summary style={{cursor: 'pointer'}}>How this is calculated</summary>
+      {vm.breakdown.map((line) => (
+        <div key={line}>{line}</div>
+      ))}
+    </details>
   );
 }

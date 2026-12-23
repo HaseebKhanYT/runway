@@ -1,6 +1,5 @@
 import {
   computeRunway,
-  goalPerPaycheck,
   paydayOffset,
   pooledBalance,
   type AppState,
@@ -27,6 +26,7 @@ export interface ViewModel {
   todayShort: string;
   daysToPay: number;
   acctChipTag: string;
+  breakdown: string[];
   heroLabel: string;
   heroNumber: string;
   heroSub: string;
@@ -58,17 +58,16 @@ type StallCause = {kind: 'balance'} | {kind: 'paycheck'} | {kind: 'commitments';
  * honest cause is whichever term binds, and only then which of its inputs
  * actually exists.
  */
-function classifyStall(runway: RunwaySummary, payAmount: number): StallCause {
-  const {thisCyclePerDay, sustainablePerDay, billsDueBeforePayday, setAside, cycleSurplus} = runway;
+function classifyStall(runway: RunwaySummary): StallCause {
+  const {thisCyclePerDay, sustainablePerDay, billsDueBeforePayday, setAside} = runway;
   const thisCycleBinds = thisCyclePerDay <= sustainablePerDay;
-  // `computeRunway` does not carry `billsPerCycle` out, so the sustainable arm
-  // has to recover it by subtraction — and subtracting floats leaves ~1e-13 of
-  // residue on a profile that has no bills at all. Half a cent is below
-  // anything the UI can render and far above anything the subtraction invents,
-  // so it separates a real bill from arithmetic noise.
-  const hasBills = thisCycleBinds
-    ? billsDueBeforePayday > 0
-    : payAmount - cycleSurplus - setAside > 0.005;
+  if (thisCycleBinds ? runway.categoryReserve > 0 : runway.recurringCategoryReserve > 0)
+    return {kind: 'commitments', phrase: 'the category plan'};
+  if (
+    thisCycleBinds ? runway.purchaseReserve + runway.debtPayoff > 0 : runway.recurringDebtPayoff > 0
+  )
+    return {kind: 'commitments', phrase: 'card commitments'};
+  const hasBills = (thisCycleBinds ? billsDueBeforePayday : runway.billsPerCycle) > 0;
   const hasGoals = setAside > 0;
   if (!hasBills && !hasGoals) {
     // Nothing is committed, so the binding term is the whole story: this cycle
@@ -139,45 +138,62 @@ export function buildViewModel(state: AppState, today: Date): ViewModel {
   const stalled = effectivePerDay <= 0;
   // Computed unconditionally because both subtitle chains need it and the
   // arithmetic is free; it is read only from the arms where it is sound.
-  const stallCause = classifyStall(runway, state.profile.payAmount);
+  const stallCause = classifyStall(runway);
   const balanceF = formatMoney(balance);
   const payAmountF = formatMoney(state.profile.payAmount);
 
-  const heroLabel = 'YOURS TO SPEND, EVERY DAY';
+  const heroLabel = 'FREE TO SPEND OUTSIDE THE PLAN';
   const heroNumber = formatDayAmount(effectivePerDay) + '/day';
-  const heroColor = safe < 0 || overCommitted || stalled ? '#e58c5b' : '#f6f0e6';
+  const heroColor =
+    safe < 0 || overCommitted || stalled || runway.minimumOnly || runway.interestRisk
+      ? '#e58c5b'
+      : '#f6f0e6';
+  const gap = `${formatMoney(runway.planGap)} plan gap — review category budgets and extra payments`;
+  const hasPlan =
+    state.cats.some((c) => c.budget > 0) || runway.debtPayoff > 0 || runway.purchaseReserve > 0;
   let heroSub: string;
-  if (safe < 0) {
+  if (safe < 0 && runway.cashAfterObligations >= 0) {
+    heroSub = gap;
+  } else if (safe < 0 && balance >= runway.billsDueBeforePayday) {
+    heroSub =
+      balance < runway.billsDueBeforePayday + runway.purchaseReserve
+        ? 'card purchases exceed remaining cash'
+        : 'goal set-asides exceed remaining cash';
+  } else if (safe < 0) {
     heroSub = "bills due before payday exceed your balance — let's look at the runway";
   } else if (noIncome) {
     heroSub = 'no paycheck on record — add what lands on payday in Settings';
   } else if (overCommitted) {
-    heroSub = `your goals + bills need ${formatMoney(-cycleSurplus)} more than each paycheck brings in — stretch a goal timeline`;
+    heroSub = `your plan needs ${formatMoney(-cycleSurplus)} more than each paycheck brings in`;
   } else if (stalled) {
     heroSub = stallHeroSub(stallCause, balanceF, payAmountF);
   } else if (squeezed) {
     heroSub = `a pace that still works after payday — this cycle alone would allow ${formatDayAmount(thisCyclePerDay)}/day`;
   } else {
-    heroSub = 'after bills & goals';
+    heroSub = hasPlan ? 'after planned spending' : 'after bills & goals';
   }
 
+  if (runway.minimumOnly) heroSub += ' · Minimum payments only on revolving debt';
+  if (runway.interestRisk) heroSub += ' · Payments may not cover interest';
   let perDaySub: string;
   if (effectivePerDay > 0) {
-    perDaySub = 'a pace that lasts past payday';
+    perDaySub = hasPlan
+      ? `outside the plan · limited by ${squeezed ? 'next paycheck' : 'cash until payday'}`
+      : 'a pace that lasts past payday';
   } else if (safe < 0) {
-    perDaySub = `${formatMoney(-safe)} short before payday — trim a bill or stretch a goal`;
+    perDaySub =
+      runway.cashAfterObligations >= 0
+        ? gap
+        : `${formatMoney(-runway.cashAfterObligations)} short before payday`;
   } else if (noIncome) {
     perDaySub = 'no paycheck on record — add one in Settings';
   } else if (overCommitted) {
-    perDaySub = `${formatMoney(-cycleSurplus)} short each paycheck — trim a bill or stretch a goal`;
+    perDaySub = `${formatMoney(-cycleSurplus)} short each paycheck — review your plan`;
   } else {
     perDaySub = stallPerDaySub(stallCause, balanceF, payAmountF);
   }
 
-  const setAside = state.goals
-    .filter((g) => g.saved < g.target && !g.paused)
-    .reduce((sum, g) => sum + goalPerPaycheck(g, cadence, today), 0);
-
+  const setAside = runway.setAside;
   const extraCount = state.accounts.length;
 
   return {
@@ -192,6 +208,24 @@ export function buildViewModel(state: AppState, today: Date): ViewModel {
     todayShort: formatShortDate(0, today),
     daysToPay: paydayOff,
     acctChipTag: extraCount === 0 ? '▾' : `· ${extraCount + 1}`,
+    breakdown: [
+      `Cash: ${balanceF}`,
+      `Bills before payday: ${formatMoney(runway.billsDueBeforePayday)}`,
+      `Goals: ${formatMoney(setAside)}`,
+      `Card purchases not in bills: ${formatMoney(runway.purchaseReserve)}`,
+      `Extra debt payoff: ${formatMoney(runway.debtPayoff)}`,
+      `Category reserves: ${formatMoney(runway.categoryReserve)}`,
+      ...runway.categories.flatMap(({id, reserve, over}) => {
+        const name = state.cats.find((c) => c.id === id)?.name;
+        if (over > 0) return [`${name}: ${formatMoney(over)} over budget`];
+        return reserve > 0 ? [`${name}: ${formatMoney(reserve)} already budgeted`] : [];
+      }),
+      `Outside the plan: ${formatMoney(safe)} over ${daysToPayday} days`,
+      `This cycle: ${formatDayAmount(thisCyclePerDay)}/day`,
+      `Recurring category allowance after bills: ${formatMoney(runway.recurringCategoryReserve)}/paycheck`,
+      `Sustainable cap: ${formatDayAmount(runway.sustainablePerDay)}/day`,
+      squeezed ? 'Limited by next paycheck' : 'Limited by cash until payday',
+    ],
     heroLabel,
     heroNumber,
     heroSub,

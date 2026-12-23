@@ -1,6 +1,8 @@
 'use client';
 
 import {type AppState, type Txn} from '@runway/shared';
+import {usePendingRefund, submitRefund, type RefundRequest} from '../../lib/refund-request';
+import {canRefile, refundable} from '../../lib/history';
 import {catHue} from '../../lib/category-colors';
 import {formatShortDate, formatMoney} from '../../lib/format';
 import {useEffect, useRef, useState} from 'react';
@@ -12,30 +14,26 @@ function whenLabel(off: number, today: Date): string {
   return formatShortDate(off, today);
 }
 
-/** Spend txns (negative, in a real spending category) can be recategorized. */
-function isSpendTxn(t: Txn, state: AppState): boolean {
-  return t.amount < 0 && state.cats.some((c) => c.name === t.cat);
-}
-
 /** Shared activity row + expand panel (catalog §1.13). */
 export function ActivityRow({
   txn,
   state,
+  today = new Date(),
   last = false,
 }: {
   txn: Txn;
   state: AppState;
+  today?: Date;
   last?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [picking, setPicking] = useState(false);
-  const today = new Date();
-  const hue = catHue(txn.cat, state.cats);
+  const hue = state.cats.find((c) => c.id === txn.categoryId)?.color ?? catHue(txn.cat, state.cats);
 
-  const recat = useFlow<string>((category) => ({
+  const recat = useFlow<string>((categoryId) => ({
     path: `/transactions/${txn.id}/category`,
     method: 'PATCH',
-    json: {category},
+    json: {categoryId},
   }));
   const remove = useFlow<void>(() => ({
     path: `/transactions/${txn.id}`,
@@ -116,6 +114,7 @@ export function ActivityRow({
               textOverflow: 'ellipsis',
             }}
           >
+            {txn.needsReview && 'Needs review · '}
             {txn.label}
           </span>
           <span
@@ -128,7 +127,7 @@ export function ActivityRow({
               textOverflow: 'ellipsis',
             }}
           >
-            {whenLabel(txn.off, today)} · from {txn.src ?? 'Main checking'}
+            {whenLabel(txn.off, today)} · {txn.cat} · {txn.src ?? 'Main checking'}
           </span>
         </span>
         <span
@@ -169,6 +168,7 @@ export function ActivityRow({
           {(
             [
               ['CATEGORY', txn.cat, hue],
+              ['TYPE', txn.kind ?? 'other', 'var(--ink)'],
               ['ACCOUNT', txn.src ?? 'Main checking', 'var(--ink)'],
               ['DATE', whenLabel(txn.off, today), 'var(--ink)'],
             ] as const
@@ -198,7 +198,7 @@ export function ActivityRow({
             </span>
           ))}
           <span style={{display: 'flex', gap: 8, marginLeft: 'auto'}}>
-            {isSpendTxn(txn, state) && (
+            {canRefile(txn) && (
               <button
                 onClick={() => setPicking(!picking)}
                 style={{
@@ -250,37 +250,92 @@ export function ActivityRow({
               {armed ? 'Tap again to confirm' : 'Delete'}
             </button>
           </span>
+          {armed && (
+            <small>Delete hides this record only. It doesn’t reverse spending or balances.</small>
+          )}
+          {recat.isError && <small role="alert">Couldn’t change category. Try again.</small>}
+          {!txn.sourceId && txn.amount < 0 && (txn.kind === 'legacy' || txn.kind === 'expense') && (
+            <small>Refund unavailable: this purchase has no recorded payment source.</small>
+          )}
+          {refundable(txn) > 0 && <Refund key={txn.refunded} txn={txn} />}
           {picking && (
             <span style={{display: 'flex', flexWrap: 'wrap', gap: 6, width: '100%'}}>
-              {state.cats
-                .filter((c) => !c.locked)
-                .map((c) => {
-                  const active = c.name === txn.cat;
-                  return (
-                    <button
-                      key={c.id}
-                      onClick={() => {
-                        recat.mutate(c.name);
-                        setPicking(false);
-                      }}
-                      style={{
-                        padding: '5px 11px',
-                        borderRadius: 999,
-                        fontSize: 12,
-                        fontWeight: 600,
-                        border: `1.5px solid ${active ? c.color : 'var(--border-input)'}`,
-                        background: active ? `${c.color}1f` : 'var(--surface)',
-                        color: active ? c.color : 'var(--ink-2)',
-                      }}
-                    >
-                      {c.name}
-                    </button>
-                  );
-                })}
+              {state.cats.map((c) => {
+                const active = c.id === txn.categoryId;
+                return (
+                  <button
+                    key={c.id}
+                    disabled={recat.isPending}
+                    onClick={() => {
+                      recat.mutate(c.id, {onSuccess: () => setPicking(false)});
+                    }}
+                    style={{
+                      padding: '5px 11px',
+                      borderRadius: 999,
+                      fontSize: 12,
+                      fontWeight: 600,
+                      border: `1.5px solid ${active ? c.color : 'var(--border-input)'}`,
+                      background: active ? `${c.color}1f` : 'var(--surface)',
+                      color: active ? c.color : 'var(--ink-2)',
+                    }}
+                  >
+                    {c.name}
+                  </button>
+                );
+              })}
             </span>
           )}
         </div>
       )}
     </div>
+  );
+}
+function Refund({txn}: {txn: Txn}) {
+  const max = refundable(txn);
+  const pending = usePendingRefund(txn.id);
+  const [draft, setAmount] = useState(() => max.toFixed(2));
+  const amount = pending?.amount.toFixed(2) ?? draft;
+  const refund = useFlow<RefundRequest>((json) => ({
+    path: `/transactions/${txn.id}/refund`,
+    json,
+  }));
+  return (
+    <details style={{width: '100%', fontSize: 13}}>
+      <summary style={{cursor: 'pointer'}}>
+        {pending ? 'Retry pending refund' : `Record refund · up to ${formatMoney(max)}`}
+      </summary>
+      <form
+        style={{display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8}}
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (refund.isPending) return;
+          void submitRefund(txn.id, Number(amount), refund.mutateAsync, pending).catch(() => {
+            // useFlow exposes the error below.
+          });
+        }}
+      >
+        <small>
+          Record money returned to {txn.src ?? 'the original source'}. This changes your balance.
+        </small>
+        <input
+          aria-label="Refund amount"
+          type="number"
+          step="0.01"
+          min="0.01"
+          max={pending?.amount ?? max}
+          readOnly={!!pending}
+          required
+          value={amount}
+          disabled={refund.isPending}
+          onChange={(e) => setAmount(e.target.value)}
+        />
+        <button type="submit" disabled={refund.isPending}>
+          {pending ? 'Retry same refund' : 'Confirm refund'}
+        </button>
+        {refund.isError && (
+          <span role="alert">Couldn’t confirm the refund. Check activity before retrying.</span>
+        )}
+      </form>
+    </details>
   );
 }

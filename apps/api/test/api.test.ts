@@ -103,7 +103,8 @@ describe('bill pay flows', () => {
     expect(bill?.payFrom).toBe('checking');
     const txn = state.txns.find((t) => t.billId === rent?.id);
     expect(txn?.amount).toBe(-950);
-    expect(txn?.cat).toBe('Bills');
+    expect(txn?.cat).toBe('Uncategorized');
+    expect(txn?.kind).toBe('bill');
   });
 
   it('unpay reverses everything', async () => {
@@ -147,7 +148,7 @@ describe('expenses', () => {
       note: 'Tacos',
     });
     expect(state.profile.primaryBalance).toBe(5975);
-    expect(state.cats.find((c) => c.name === 'Eating out')?.spent).toBe(121.5);
+    expect(state.cats.find((c) => c.name === 'Eating out')?.spent).toBe(70.8);
     expect(state.txns[0]?.label).toBe('Tacos');
   });
 
@@ -510,7 +511,7 @@ describe('card payment settlement', () => {
     });
     const bill = state.bills.find((b) => b.cardId === card?.id);
     expect(bill?.paid).toBe(false);
-    expect(bill?.amount).toBe(160);
+    expect(bill?.amount).toBe(110); // $160 less the $50 already settled.
   });
 
   it('does not restate a paid bill down to zero', async () => {
@@ -617,8 +618,8 @@ describe('transactions trash', () => {
     const {state} = await call('PATCH', `/transactions/${coffee?.id}/category`, {
       category: 'Fun',
     });
-    expect(state.cats.find((c) => c.name === 'Eating out')?.spent).toBe(92);
-    expect(state.cats.find((c) => c.name === 'Fun')?.spent).toBe(39.5);
+    expect(state.cats.find((c) => c.name === 'Eating out')?.spent).toBe(41.3);
+    expect(state.cats.find((c) => c.name === 'Fun')?.spent).toBe(19.5);
     expect(state.txns.find((t) => t.id === coffee?.id)?.cat).toBe('Fun');
   });
 });
@@ -941,7 +942,8 @@ describe('planner', () => {
     expect(daysUntil(bill?.dueDate ?? '', today)).toBeLessThan(runway.daysToPayday);
     expect(runway.billsDueBeforePayday).toBe(667);
     // The number the issue says the user should see: $2,000 − one installment.
-    expect(runway.safe).toBe(1333);
+    expect(runway.cashAfterObligations).toBe(1333);
+    expect(runway.safe + runway.categoryReserve).toBeCloseTo(1333);
   });
 
   it('records the earn commitment on the plan', async () => {
@@ -1021,7 +1023,10 @@ describe('pay cadence', () => {
     // the whole paycheck with nothing left unexplained. Prorating 30 days
     // against an average month of 30.44 used to leave 1.45% of the bills
     // sitting in the surplus.
-    expect(r.cycleSurplus + r.setAside + billsMonthly).toBeCloseTo(state.profile.payAmount, 6);
+    expect(r.cycleSurplus + r.setAside + r.recurringCategoryReserve + billsMonthly).toBeCloseTo(
+      state.profile.payAmount,
+      6,
+    );
     await call('POST', '/reset-demo');
   });
 

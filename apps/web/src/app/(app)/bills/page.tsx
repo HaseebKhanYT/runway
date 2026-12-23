@@ -5,7 +5,8 @@ import {formatShortDate, formatMoney, ordinalSuffix} from '../../../lib/format';
 import {useState, type DragEvent, type TouchEvent} from 'react';
 import {useModals} from '../../../components/modals/modal-context';
 import ui from '../../../components/ui/ui.module.css';
-import {canDeleteBill} from '../../../lib/bill-actions';
+import {billCategory} from '../../../lib/category-ui';
+import {canDeleteBill, undoFailure} from '../../../lib/bill-actions';
 import {useAppState, useFlow} from '../../../lib/queries';
 import {useMedia} from '../../../lib/use-media';
 
@@ -51,6 +52,7 @@ interface BillForm {
   dueRaw: string;
   cycle: 'monthly' | 'yearly';
   payFrom: string;
+  categoryId: string | null;
 }
 
 /** A card payment bill is owned by its card, so it is not editable here. */
@@ -73,6 +75,7 @@ function BillRow({
   onDragStart: () => void;
   onDragEnd: () => void;
 }) {
+  const category = billCategory(state.cats, bill);
   const {openModal} = useModals();
   const [tx, setTx] = useState(0);
   const [touchStart, setTouchStart] = useState<{x: number; y: number} | null>(null);
@@ -87,7 +90,9 @@ function BillRow({
     SWIPE_ACTION_WIDTH * [canEditBill(bill), canDeleteBill(bill)].filter(Boolean).length;
   const today = new Date();
 
+  const unlinked = bill.paid && !bill.canUnpay;
   const toggle = () => {
+    if (unlinked || unpay.isPending) return;
     if (bill.paid) unpay.mutate();
     else openModal('paySource', {billId: bill.id});
   };
@@ -187,7 +192,14 @@ function BillRow({
       >
         <button
           onClick={toggle}
-          aria-label={bill.paid ? `Unmark ${bill.name}` : `Pay ${bill.name}`}
+          disabled={unlinked || unpay.isPending}
+          aria-label={
+            unlinked
+              ? `${bill.name} paid, original payment unavailable`
+              : bill.paid
+                ? `Unmark ${bill.name}`
+                : `Pay ${bill.name}`
+          }
           onMouseEnter={(e) => (e.currentTarget.style.transform = 'scale(1.12)')}
           onMouseLeave={(e) => (e.currentTarget.style.transform = 'none')}
           style={{
@@ -239,6 +251,9 @@ function BillRow({
           </div>
           <div style={{fontSize: 12, color: 'var(--muted)'}}>
             {bill.paid ? 'paid ✓' : `due ${formatShortDate(daysUntil(bill.dueDate, today), today)}`}
+            {unlinked && <div>Cannot unmark: the original payment is not linked.</div>}
+            {unpay.isError && <div role="alert">{undoFailure(unpay.error)}</div>}
+            {category && <div style={{overflowWrap: 'anywhere'}}>Default: {category}</div>}
           </div>
         </div>
         <span className="tnum" style={{fontSize: 15, fontWeight: 650}}>
@@ -300,6 +315,7 @@ export default function BillsPage() {
       name: f.name.trim(),
       amount: parseFloat(f.amountRaw) || 0,
       kind: f.kind,
+      categoryId: f.categoryId,
       dueDay: Math.min(31, Math.max(1, parseInt(f.dueRaw, 10) || 1)),
       cycle: f.cycle,
       ...(f.payFrom !== 'checking' ? {payFrom: f.payFrom} : {payFrom: 'checking'}),
@@ -332,6 +348,7 @@ export default function BillsPage() {
       dueRaw: '',
       cycle: 'monthly',
       payFrom: 'checking',
+      categoryId: null,
     });
 
   const startEdit = (bill: Bill) =>
@@ -342,6 +359,7 @@ export default function BillsPage() {
       amountRaw: String(bill.amount),
       dueRaw: String(new Date(bill.dueDate + 'T00:00:00').getDate()),
       cycle: bill.cycle,
+      categoryId: bill.categoryId ?? null,
       payFrom: bill.payFrom ?? 'checking',
     });
 
@@ -549,6 +567,24 @@ export default function BillsPage() {
                       </span>
                     )}
                   </div>
+                  <label className={ui.label}>
+                    DEFAULT CATEGORY
+                    <select
+                      className={ui.input}
+                      value={form.categoryId ?? ''}
+                      onChange={(e) => setForm({...form, categoryId: e.target.value || null})}
+                    >
+                      <option value="">No default (Uncategorized)</option>
+                      {state.cats.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {saveBill.isError && (
+                    <div role="alert">Could not save bill. Check your entries.</div>
+                  )}
                   {hasExtraSources && (
                     <div>
                       <div className={ui.label}>PAY FROM</div>
@@ -586,7 +622,7 @@ export default function BillsPage() {
                     </button>
                     <button
                       className={ui.btnPrimary}
-                      style={{width: 'auto', padding: '9px 18px'}}
+                      style={{width: 'auto', padding: '9px 18px', overflowWrap: 'anywhere'}}
                       disabled={!formValid || saveBill.isPending}
                       onClick={submit}
                     >

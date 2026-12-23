@@ -1,5 +1,5 @@
 import {
-  cardPaymentDue,
+  remainingCardDue,
   computeRunway,
   cycleDays,
   cyclesPerMonth,
@@ -98,7 +98,7 @@ const MAX_TERM_MONTHS = 60;
  * cut it and the loop stops a few dollars of principal short and refuses a plan
  * the card could in fact carry.
  */
-const MAX_SIZING_PASSES = 20;
+const MAX_SIZING_PASSES = 24;
 
 /** Local-parts ISO date, matching how the server stamps a plan's due date. */
 function isoLocal(d: Date): string {
@@ -131,7 +131,7 @@ interface Evaluation {
 /**
  * The state this plan would leave behind, built the same way the server builds
  * it: the card carries the principal and a term, its payment bill is restated
- * by the shared `cardPaymentDue`, paused wishes stop asking for money, and the
+ * by the shared `remainingCardDue`, paused wishes stop asking for money, and the
  * new goal joins the set-asides. Running the real `computeRunway` over this is
  * what makes the projection trustworthy — the planner and the runway cannot
  * drift apart, because there is only one calculation.
@@ -159,8 +159,8 @@ function projectState(
 
   const projectedCard = cards.find((c) => c.id === card?.id);
   const bills = state.bills.map((b) =>
-    projectedCard && b.cardId === projectedCard.id
-      ? {...b, amount: cardPaymentDue(projectedCard, b.amount)}
+    projectedCard && !b.paid && b.cardId === projectedCard.id
+      ? {...b, amount: remainingCardDue(projectedCard, projectedCard.cyclePayments)}
       : b,
   );
 
@@ -363,7 +363,7 @@ export function computePlan(
     cycleSurplus: now.runway.cycleSurplus,
     effectivePerDay: now.runway.effectivePerDay,
   };
-  const solvent = projection.safe >= 0;
+  const solvent = now.runway.cashAfterObligations >= 0;
   const sustainable = projection.cycleSurplus >= 0;
   // The bar is the number on the hero: what this plan leaves you to spend per
   // day. `effectivePerDay` is `min(thisCyclePerDay, sustainablePerDay)`, so
@@ -478,7 +478,9 @@ export function computePlan(
     ? `Covered ✓${parts.length ? ' · ' + parts.join(' · ') : ''}`
     : !sustainable
       ? `Still ${formatMoney(remainingGap)} short every paycheck — that leaves you ${formatMoney(projection.effectivePerDay, false)}/day. Now ${hint}`
-      : `The money is there, but this leaves you ${formatMoney(-projection.safe)} short before payday — ${hint}`;
+      : solvent
+        ? `${formatMoney(now.runway.planGap)} plan gap before payday — ${hint}`
+        : `The money is there, but this leaves you ${formatMoney(-now.runway.cashAfterObligations)} short before payday — ${hint}`;
 
   const ctaLabel = isNecessity && levers.length > 0 ? 'Lock this plan in' : 'Start this plan';
   // A wish that sinks the day is no more worth starting than a necessity that

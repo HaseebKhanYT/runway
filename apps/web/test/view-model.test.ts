@@ -14,6 +14,8 @@ function crunchState(): AppState {
 function bareState(payAmount: number): AppState {
   const state = demoData(TODAY);
   state.profile.payAmount = payAmount;
+  state.cats = [];
+  state.cards = [];
   state.bills = [];
   state.goals = [];
   return state;
@@ -26,15 +28,14 @@ describe('buildViewModel', () => {
     expect(vm.runway.billsDueBeforePayday).toBeCloseTo(1284.49);
     // setAside: japan per (due 2027-04-01, 259 days, 18 checks -> ceil(1540/18)=86) + efund 40
     expect(vm.runway.setAside).toBe(126);
-    expect(vm.runway.safe).toBeCloseTo(4589.51);
+    expect(vm.runway.safe).toBeCloseTo(4567.12);
     expect(vm.runway.squeezed).toBe(true);
     expect(vm.heroSub).toContain('a pace that still works after payday');
-    expect(vm.perDaySub).toBe('a pace that lasts past payday');
+    expect(vm.perDaySub).toContain('outside the plan');
     expect(vm.unpaidBillCount).toBe(6);
     expect(vm.acctChipTag).toBe('▾');
-    // A healthy seed keeps the calm colour — the zero rules below must not
-    // bleed into it.
-    expect(vm.heroColor).toBe('#f6f0e6');
+    // Minimum-only revolving debt merits a warning even at a positive pace.
+    expect(vm.heroColor).toBe('#e58c5b');
     expect(vm.perDayColor).toBe('#29221a');
   });
 
@@ -83,7 +84,7 @@ describe('buildViewModel', () => {
     expect(vm.runway.safe).toBeLessThan(0);
     expect(vm.heroColor).toBe('#e58c5b');
     expect(vm.heroSub).toBe(
-      "bills due before payday exceed your balance — let's look at the runway",
+      "bills due before payday exceed your balance — let's look at the runway · Minimum payments only on revolving debt",
     );
   });
 
@@ -161,6 +162,8 @@ describe('buildViewModel', () => {
     // enough to stay out of the crunch arm, not enough to be a day's pace.
     const state = demoData(TODAY);
     state.goals = [];
+    state.cats = [];
+    state.cards = [];
     state.profile.primaryBalance = 1290;
     const vm = buildViewModel(state, TODAY);
     expect(vm.runway.safe).toBeGreaterThanOrEqual(0);
@@ -172,6 +175,8 @@ describe('buildViewModel', () => {
   it('blames only the set-asides when the bills are gone', () => {
     const state = demoData(TODAY);
     state.bills = [];
+    state.cats = [];
+    state.cards = [];
     state.profile.primaryBalance = 130;
     const vm = buildViewModel(state, TODAY);
     expect(vm.runway.setAside).toBe(126);
@@ -185,6 +190,8 @@ describe('buildViewModel', () => {
     // The one state the old string was actually written for. It has to survive
     // the split byte-for-byte, or #153 traded one wrong sentence for another.
     const state = demoData(TODAY);
+    state.cats = [];
+    state.cards = [];
     state.profile.primaryBalance = 1415;
     const vm = buildViewModel(state, TODAY);
     expect(vm.runway.safe).toBeGreaterThanOrEqual(0);
@@ -200,6 +207,8 @@ describe('buildViewModel', () => {
     // subtraction. A wage that clears the commitments by $7.72 a cycle is not
     // over-committed, but it is not a dollar a day either.
     const state = demoData(TODAY);
+    state.cats = [];
+    state.cards = [];
     state.profile.payAmount = 730;
     const vm = buildViewModel(state, TODAY);
     expect(vm.runway.overCommitted).toBe(false);
@@ -214,10 +223,43 @@ describe('buildViewModel', () => {
     // this user to stretch a goal timeline would be advice they cannot act on.
     const state = demoData(TODAY);
     state.profile.payAmount = 0;
+    state.cards = [];
     const vm = buildViewModel(state, TODAY);
     expect(vm.runway.overCommitted).toBe(true);
     expect(vm.runway.safe).toBeGreaterThan(0);
     expect(vm.heroSub).toBe('no paycheck on record — add what lands on payday in Settings');
     expect(vm.perDaySub).toBe('no paycheck on record — add one in Settings');
   });
+});
+it('explains the plan gap and breakdown without goal blame', () => {
+  const state = demoData(TODAY);
+  state.bills = [];
+  state.goals = [];
+  state.cards = [];
+  state.profile.cadence = 'monthly';
+  state.profile.primaryBalance = 100;
+  state.cats = [{...state.cats[0]!, budget: 150, spent: 0}];
+  const vm = buildViewModel(state, TODAY);
+  expect(vm.heroSub).toContain('$50.00 plan gap');
+  expect(vm.perDaySub).not.toMatch(/goal|bill/);
+  expect(vm.breakdown.join(' ')).toContain('Category reserves: $150.00');
+});
+it('warns on minimum-only debt and estimated interest risk', () => {
+  const state = demoData(TODAY);
+  expect(buildViewModel(state, TODAY).heroSub).toMatch(/minimum/i);
+  state.cards = [{...state.cards[0]!, balance: 8000, minPay: 10, apr: 25, promoRate: null}];
+  state.bills = [];
+  expect(buildViewModel(state, TODAY).heroSub).toContain('interest');
+});
+it('shows the binding paycheck and actual overage when spending does not move the cap', () => {
+  const state = bareState(500);
+  state.profile.cadence = 'monthly';
+  state.cats = [{...demoData(TODAY).cats[0]!, budget: 200, spent: 0}];
+  const before = buildViewModel(state, TODAY);
+  state.cats[0]!.spent = 230;
+  state.profile.primaryBalance -= 230;
+  const after = buildViewModel(state, TODAY);
+  expect(after.perDayF).toBe(before.perDayF);
+  expect(after.breakdown.join(' ')).toContain('Groceries: $30.00 over budget');
+  expect(after.breakdown).toContain('Limited by next paycheck');
 });

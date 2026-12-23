@@ -1,5 +1,7 @@
+import {refile} from '../services/categories';
+import {refund} from '../services/refund';
 import {zValidator} from '@hono/zod-validator';
-import {txnCategoryPatchSchema} from '@runway/shared';
+import {refundSchema, txnCategoryPatchSchema} from '@runway/shared';
 import {Hono} from 'hono';
 import {prisma} from '../lib/db';
 import {loadState} from '../services/app-state';
@@ -10,7 +12,7 @@ export const transactionsRoutes = new Hono();
 transactionsRoutes.delete('/transactions/:id', async (c) => {
   const userId = c.get('userId');
   await prisma.txn.updateMany({
-    where: {id: c.req.param('id'), userId},
+    where: {id: c.req.param('id'), userId, purged: false},
     data: {deletedAt: new Date()},
   });
   return c.json(await loadState(userId));
@@ -19,7 +21,7 @@ transactionsRoutes.delete('/transactions/:id', async (c) => {
 transactionsRoutes.post('/transactions/:id/restore', async (c) => {
   const userId = c.get('userId');
   await prisma.txn.updateMany({
-    where: {id: c.req.param('id'), userId},
+    where: {id: c.req.param('id'), userId, purged: false},
     data: {deletedAt: null},
   });
   return c.json(await loadState(userId));
@@ -27,7 +29,8 @@ transactionsRoutes.post('/transactions/:id/restore', async (c) => {
 
 transactionsRoutes.delete('/transactions/:id/purge', async (c) => {
   const userId = c.get('userId');
-  await prisma.txn.deleteMany({
+  await prisma.txn.updateMany({
+    data: {purged: true, label: '', cat: '', src: null, plaidTransactionId: null},
     where: {id: c.req.param('id'), userId, deletedAt: {not: null}},
   });
   return c.json(await loadState(userId));
@@ -35,7 +38,10 @@ transactionsRoutes.delete('/transactions/:id/purge', async (c) => {
 
 transactionsRoutes.post('/transactions/trash/clear', async (c) => {
   const userId = c.get('userId');
-  await prisma.txn.deleteMany({where: {userId, deletedAt: {not: null}}});
+  await prisma.txn.updateMany({
+    data: {purged: true, label: '', cat: '', src: null, plaidTransactionId: null},
+    where: {userId, deletedAt: {not: null}},
+  });
   return c.json(await loadState(userId));
 });
 
@@ -45,20 +51,14 @@ transactionsRoutes.patch(
   zValidator('json', txnCategoryPatchSchema),
   async (c) => {
     const userId = c.get('userId');
-    const {category} = c.req.valid('json');
-    await prisma.$transaction(async (tx) => {
-      const txn = await tx.txn.findFirst({where: {id: c.req.param('id'), userId}});
-      if (!txn || Number(txn.amount) >= 0) return;
-      const spent = -Number(txn.amount);
-      const from = await tx.category.findFirst({where: {userId, name: txn.cat}});
-      const to = await tx.category.findFirst({where: {userId, name: category}});
-      if (!to) return;
-      if (from) {
-        await tx.category.update({where: {id: from.id}, data: {spent: {decrement: spent}}});
-      }
-      await tx.category.update({where: {id: to.id}, data: {spent: {increment: spent}}});
-      await tx.txn.update({where: {id: txn.id}, data: {cat: to.name}});
-    });
+    await refile(userId, c.req.param('id'), c.req.valid('json'));
     return c.json(await loadState(userId));
   },
 );
+// A refund moves money. Record-only trash never does. Keep the original
+// cycle on the credit so a late return does not enlarge this cycle's plan.
+transactionsRoutes.post('/transactions/:id/refund', zValidator('json', refundSchema), async (c) => {
+  const userId = c.get('userId');
+  await refund(userId, c.req.param('id'), c.req.valid('json'));
+  return c.json(await loadState(userId));
+});

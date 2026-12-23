@@ -16,6 +16,8 @@ function crunchState(): AppState {
 function bareState(payAmount: number): AppState {
   const state = demoData(TODAY);
   state.profile.payAmount = payAmount;
+  state.cats = [];
+  state.cards = [];
   state.bills = [];
   state.goals = [];
   return state;
@@ -25,7 +27,7 @@ describe('safeToSpendAnnouncement', () => {
   it('names the seed figure and the pace behind it', () => {
     const vm = buildViewModel(demoData(TODAY), TODAY);
     expect(safeToSpendAnnouncement(vm)).toBe(
-      '$69 a day safe to spend — a pace that lasts past payday',
+      '$49 a day safe to spend — outside the plan · limited by next paycheck',
     );
   });
 
@@ -89,4 +91,21 @@ describe('moneySignature', () => {
     expect(vm.perDayF).not.toBe(base.perDayF);
     expect(moneySignature(vm)).not.toBe(moneySignature(base));
   });
+});
+it('announces a card earmark even when reserve release holds the pace and cash flat', () => {
+  const state = demoData(TODAY);
+  state.bills = [];
+  state.goals = [];
+  state.cards = [];
+  state.profile.cadence = 'monthly';
+  state.profile.primaryBalance = 100;
+  state.cats = [{...state.cats[0]!, budget: 150, spent: 0}];
+  state.profile.primaryBalance = 500;
+  const before = buildViewModel(state, TODAY);
+  state.cards = [{...demoData(TODAY).cards[0]!, balance: 50, purchaseReserve: 50}];
+  state.cats[0]!.spent = 50;
+  const after = buildViewModel(state, TODAY);
+  expect(before.runway.safe).toBe(after.runway.safe);
+  expect(moneySignature(after)).not.toBe(moneySignature(before));
+  expect(safeToSpendAnnouncement(after)).toContain('outside the plan');
 });

@@ -1,5 +1,6 @@
 'use client';
 
+import {undoFailure} from '../../../lib/bill-actions';
 import {cardUsage, daysUntil, type AppState, type Card} from '@runway/shared';
 import {formatMoney} from '../../../lib/format';
 import {useState} from 'react';
@@ -24,6 +25,7 @@ function emptyForm(): CardForm {
     balanceTouched: false,
     dueRaw: '',
     minPayRaw: '',
+    extraPayRaw: '',
     payInFull: false,
     rewards: [],
     rewardRateRaw: '',
@@ -46,6 +48,7 @@ function formFromCard(card: Card, today: Date): CardForm {
     balanceRaw: String(card.balance),
     balanceTouched: false,
     dueRaw: card.dueDay != null ? String(card.dueDay) : '',
+    extraPayRaw: card.extraPay ? String(card.extraPay) : '',
     minPayRaw: card.minPay != null ? String(card.minPay) : '',
     payInFull: card.payInFull,
     rewards: card.rewards,
@@ -69,6 +72,9 @@ function CardTile({card, state, onEdit}: {card: Card; state: AppState; onEdit: (
     json: {amount: parseFloat(payAmountRaw) || 0, source: paySource},
   }));
 
+  const undo = useFlow<string>((id) => ({path: `/cards/${card.id}/payments/${id}/undo`}));
+  const payment = card.manualPayment;
+  const [armedPayment, setArmedPayment] = useState<string | null>(null);
   const paymentBill = state.bills.find((b) => b.cardId === card.id);
   const line = cardLine(card, paymentBill, today);
   const {pct, overEighty} = cardUsage(card);
@@ -276,6 +282,30 @@ function CardTile({card, state, onEdit}: {card: Card; state: AppState; onEdit: (
         >
           Log payment
         </button>
+      )}
+      {payment && !paying && (
+        <div style={{fontSize: 13}}>
+          <button
+            className={ui.btnGhost}
+            disabled={undo.isPending || logPayment.isPending}
+            onClick={() => {
+              if (armedPayment !== payment.id) {
+                setArmedPayment(payment.id);
+                return;
+              }
+              undo.mutate(payment.id, {onSettled: () => setArmedPayment(null)});
+            }}
+          >
+            {armedPayment === payment.id ? 'Confirm undo' : 'Undo last payment'} ·{' '}
+            {formatMoney(payment.amount)} · {new Date(payment.postedAt).toLocaleDateString()}
+          </button>
+          {armedPayment === payment.id && (
+            <button disabled={undo.isPending} onClick={() => setArmedPayment(null)}>
+              Cancel
+            </button>
+          )}
+          {undo.isError && <div role="alert">{undoFailure(undo.error)}</div>}
+        </div>
       )}
 
       <div
@@ -525,6 +555,21 @@ export default function CardsPage() {
               and we&apos;ll pencil in a minimum
             </div>
 
+            {!form.payInFull && (
+              <label style={{fontSize: 13}}>
+                Extra principal per month on existing debt (optional)
+                <input
+                  className={`${ui.input} tnum`}
+                  inputMode="decimal"
+                  placeholder="$0 above the required payment"
+                  value={form.extraPayRaw ?? ''}
+                  onChange={(e) =>
+                    setForm({...form, extraPayRaw: e.target.value.replace(/[^0-9.]/g, '')})
+                  }
+                />
+                <FormProblem>{problems.extraPay}</FormProblem>
+              </label>
+            )}
             <div style={{display: 'flex', alignItems: 'center', gap: 12}}>
               <div style={{flex: 1}}>
                 <div style={{fontSize: 13, fontWeight: 650}}>Always pay in full</div>

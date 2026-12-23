@@ -1,8 +1,11 @@
 'use client';
 
-import {pooledBalance, type AppState} from '@runway/shared';
+import {useAuth} from '@clerk/nextjs';
+import {submitExpense, usePendingExpense, type ExpenseInput} from '../../lib/expense-request';
+import {categoryFields} from '../../lib/category-ui';
+import {spendingPreview, computeRunway, type AppState} from '@runway/shared';
 import {formatMoney} from '../../lib/format';
-import {useMemo, useState} from 'react';
+import {useState} from 'react';
 import {useFlow} from '../../lib/queries';
 import ui from '../ui/ui.module.css';
 import {Modal, ModalTitle} from './modal';
@@ -22,42 +25,70 @@ export function AddExpenseModal({
   const {closeModal, openModal} = useModals();
   const [mode, setMode] = useState<'expense' | 'income'>(initialMode);
   const [amountRaw, setAmountRaw] = useState('');
-  const [category, setCategory] = useState(initialCategory ?? state.cats[0]?.name ?? '');
+  const [categoryId, setCategoryId] = useState(
+    initialCategory ?? state.cats.find((c) => !c.locked)?.id ?? state.cats[0]?.id,
+  );
   const [incomeKind, setIncomeKind] = useState<(typeof INCOME_KINDS)[number]>('Side gig');
   const [source, setSource] = useState('checking');
   const [goalId, setGoalId] = useState<string | null>(null);
   const [note, setNote] = useState('');
 
   const amount = parseFloat(amountRaw) || 0;
-  const save = useFlow<void>(() => ({
-    path: '/expenses',
-    json:
-      mode === 'expense'
-        ? {kind: 'expense', amount, category, source, note: note || undefined}
-        : {kind: 'income', amount, incomeKind, goalId, note: note || undefined},
-  }));
+  const cat = state.cats.find((c) => c.id === categoryId);
+  const {userId} = useAuth();
+  const pending = usePendingExpense(userId ?? '');
+  const save = useFlow<ExpenseInput>((json) => ({path: '/expenses', json}));
+  const [storageError, setStorageError] = useState(false);
+  const post = (json: ExpenseInput) => save.mutateAsync(json, {onSuccess: closeModal});
+  const expense = (input: Extract<ExpenseInput, {kind: 'expense'}>) => {
+    if (!userId || save.isPending) return;
+    setStorageError(false);
+    void submitExpense(userId, input, post).catch(() => setStorageError(true));
+  };
 
-  const cat = state.cats.find((c) => c.name === category);
+  // Never rebuild an uncertain submission from live category data or a new draft.
+  if (mode === 'expense' && pending) {
+    const from =
+      pending.source === 'checking'
+        ? state.profile.primaryName
+        : [...state.accounts, ...state.cards].find((item) => item.id === pending.source)?.name;
+    return (
+      <Modal onClose={closeModal}>
+        <ModalTitle title="Pending expense" onClose={closeModal} />
+        <p>
+          {formatMoney(pending.amount)} · {pending.category} · {from ?? 'Original source'}
+        </p>
+        {pending.note && <p style={{overflowWrap: 'anywhere'}}>{pending.note}</p>}
+        {save.isPending ? (
+          <p>Saving…</p>
+        ) : (
+          <p role="alert">Retry this expense to confirm it before adding another.</p>
+        )}
+        <button
+          className={ui.btnAccent}
+          disabled={!userId || save.isPending}
+          onClick={() => expense(pending)}
+        >
+          Retry same expense
+        </button>
+      </Modal>
+    );
+  }
+
   const goal = state.goals.find((g) => g.id === goalId);
-
-  const saveLabel = useMemo(() => {
-    if (amount <= 0) return 'Enter an amount';
-    if (mode === 'income') {
-      return goal
-        ? `Add ${formatMoney(amount)} → ${goal.name}`
-        : `Add ${formatMoney(amount)} — spendable`;
-    }
-    if (cat && cat.budget > 0) {
-      const left = cat.budget - cat.spent - amount;
-      return left >= 0
-        ? `Add — leaves ${formatMoney(left)} in ${cat.name.toLowerCase()}`
-        : `Add — puts ${cat.name.toLowerCase()} over by ${formatMoney(-left)}`;
-    }
-    return `Add ${formatMoney(amount)}`;
-  }, [amount, mode, goal, cat]);
-
-  const overBudget =
-    mode === 'expense' && cat && cat.budget > 0 && cat.budget - cat.spent - amount < 0;
+  const runway = computeRunway(state, new Date());
+  const plan = runway.categories.find((p) => p.id === categoryId);
+  const preview = mode === 'expense' && cat?.budget && plan ? spendingPreview(plan, amount) : null;
+  const overBudget = preview && preview.over > 0;
+  const disabled = amount <= 0 || save.isPending || (mode === 'expense' && (!cat || !userId));
+  const saveLabel =
+    amount <= 0
+      ? 'Enter an amount'
+      : mode === 'expense'
+        ? `Add ${formatMoney(amount)}`
+        : goal
+          ? `Add ${formatMoney(amount)} → ${goal.name}`
+          : `Add ${formatMoney(amount)} — spendable`;
   const btnClass =
     amount <= 0
       ? ui.btnPrimary
@@ -68,12 +99,18 @@ export function AddExpenseModal({
           : ui.btnAccent;
 
   const submit = () => {
-    if (amount <= 0 || save.isPending) return;
-    save.mutate(undefined, {onSuccess: () => closeModal()});
+    if (disabled) return;
+    if (mode === 'expense') {
+      expense({kind: 'expense', amount, ...categoryFields(cat!), source, note: note || undefined});
+    } else {
+      save.mutate(
+        {kind: 'income', amount, incomeKind, goalId, note: note || undefined},
+        {onSuccess: closeModal},
+      );
+    }
   };
 
   const unfundedGoals = state.goals.filter((g) => g.saved < g.target && !g.paused);
-  void pooledBalance;
 
   return (
     <Modal onClose={closeModal}>
@@ -127,20 +164,18 @@ export function AddExpenseModal({
 
         {mode === 'expense' ? (
           <div style={{display: 'flex', flexWrap: 'wrap', gap: 7}}>
-            {state.cats
-              .filter((c) => !c.locked)
-              .map((c) => (
-                <button
-                  key={c.id}
-                  className={category === c.name ? ui.chipActive : ui.chip}
-                  onClick={() => setCategory(c.name)}
-                >
-                  {c.name}
-                </button>
-              ))}
+            {state.cats.map((c) => (
+              <button
+                key={c.id}
+                className={categoryId === c.id ? ui.chipActive : ui.chip}
+                onClick={() => setCategoryId(c.id)}
+              >
+                {c.name}
+              </button>
+            ))}
             <button
               className={ui.chipDashed}
-              onClick={() => openModal('category', {returnTo: 'add'})}
+              onClick={() => openModal('category', {onCreated: setCategoryId})}
             >
               + New
             </button>
@@ -226,7 +261,33 @@ export function AddExpenseModal({
           onKeyDown={(e) => e.key === 'Enter' && submit()}
         />
 
-        <button className={btnClass} disabled={amount <= 0 || save.isPending} onClick={submit}>
+        {preview && plan && (
+          <div className={ui.planDetail} aria-live="polite">
+            {formatMoney(plan.allocation)} this cycle · {formatMoney(plan.pending)} pending bills
+            <div>
+              After purchase: {formatMoney(preview.remaining)} remaining ·{' '}
+              {formatMoney(preview.reserve)} reserved beyond bills
+            </div>
+            {overBudget && <strong>{formatMoney(preview.over)} over budget. </strong>}
+            {amount > 0 &&
+              (preview.outside > 0
+                ? `${formatMoney(preview.outside)} outside the reserve.`
+                : 'Already budgeted.')}
+            {runway.safe < 0 && (
+              <div>Plan short by {formatMoney(-runway.safe)} before purchase.</div>
+            )}
+          </div>
+        )}
+        {mode === 'expense' && !cat && <div role="alert">Choose a category.</div>}
+        {(save.isError || storageError) && (
+          <div role="alert">Could not save. Check your entries and try again.</div>
+        )}
+        <button
+          style={{overflowWrap: 'anywhere'}}
+          className={btnClass}
+          disabled={disabled}
+          onClick={submit}
+        >
           {saveLabel}
         </button>
       </div>

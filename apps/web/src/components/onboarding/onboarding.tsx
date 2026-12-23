@@ -1,8 +1,15 @@
 'use client';
 
 import {useUser} from '@clerk/nextjs';
-import {maxDaysToPayday, nextPayProblem, toIsoDate, type Cadence} from '@runway/shared';
+import {
+  monthlyPlan,
+  maxDaysToPayday,
+  nextPayProblem,
+  toIsoDate,
+  type Cadence,
+} from '@runway/shared';
 import {parseAprInput} from '../../lib/apr-input';
+import {submitOnce} from '../../lib/category-ui';
 import {budgetWarning, categoryPlan, catRowProblem} from '../../lib/onboarding-budgets';
 import {CADENCE_LABELS, CADENCE_OPTIONS, formatMoney, ordinalSuffix} from '../../lib/format';
 import {useRef, useState} from 'react';
@@ -116,6 +123,7 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
   const {rows, total, draftProblem} = categoryPlan(cats, catName, draftBudget);
   const catProblem = draftProblem ?? (attemptedAdd ? catRowProblem(catName, draftBudget) : null);
 
+  const finishing = useRef(false);
   const complete = useFlow<NonNullable<typeof rows>>((categories) => ({
     path: '/onboarding/complete',
     json: {
@@ -133,6 +141,10 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
   }));
 
   const billsSum = bills.reduce((s, b) => s + b.amount, 0);
+  const monthly =
+    total !== null && payAmount.status === 'ok'
+      ? monthlyPlan(total, billsSum, payAmount.value, cadence)
+      : null;
   const cardsOwed = cards.reduce((s, c) => s + c.balance, 0);
 
   // Soft, not a refusal (#74): a user whose plans outgrow their income is
@@ -280,6 +292,7 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
             complete.reset();
             setStep(step - 1);
           }}
+          disabled={complete.isPending}
           aria-label="Back"
           style={{
             width: 30,
@@ -803,7 +816,17 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
                             padding: '9px 12px',
                           }}
                         >
-                          <span style={{fontSize: 13.5, fontWeight: 600, flex: 1}}>{cat.name}</span>
+                          <span
+                            style={{
+                              fontSize: 13.5,
+                              fontWeight: 600,
+                              flex: 1,
+                              minWidth: 0,
+                              overflowWrap: 'anywhere',
+                            }}
+                          >
+                            {cat.name}
+                          </span>
                           <span style={{fontSize: 12, color: 'var(--muted)', flex: 'none'}}>$</span>
                           <input
                             className={`${ui.input} tnum`}
@@ -894,6 +917,18 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
                 <div style={{fontSize: 12, color: 'var(--muted)'}}>
                   Monthly category total: {formatMoney(total)}
                   {catName.trim() ? ' · Includes your new category' : ''}
+                  {monthly && (
+                    <>
+                      <div>
+                        About {formatMoney(monthly.perCycle)} per full pay cycle. Your first cycle
+                        may be shorter.
+                      </div>
+                      <div>
+                        Budgets + bills: {formatMoney(monthly.cost)}/month · Pay:{' '}
+                        {formatMoney(monthly.income)}/month
+                      </div>
+                    </>
+                  )}
                 </div>
               ) : null}
               {/* A warning, not a gate (#74): the button below stays live. */}
@@ -906,7 +941,10 @@ export function Onboarding({onExit}: {onExit?: () => void}) {
                 className={ui.btnAccent}
                 disabled={!rows?.length || complete.isPending}
                 onClick={() => {
-                  if (rows?.length) complete.mutate(rows, {onSuccess: onExit});
+                  if (rows?.length && !complete.isPending)
+                    submitOnce(finishing, (retry) =>
+                      complete.mutate(rows, {onSuccess: onExit, onError: retry}),
+                    );
                 }}
               >
                 {complete.isPending

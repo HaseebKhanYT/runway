@@ -1,5 +1,5 @@
 import type {Card as CardRow} from '@prisma/client';
-import {cardPaymentDue, type CardPaymentFields} from '@runway/shared';
+import {remainingCardDue, round2, type CardPaymentFields} from '@runway/shared';
 import type {PrismaTx} from '../lib/db';
 import {nextDueDate} from '../lib/dates';
 
@@ -18,10 +18,28 @@ export function cardMathFields(card: CardRow): CardPaymentFields {
   };
 }
 
+/** Reconstruct the pre-payment basis so sync never subtracts a partial twice. */
+export async function cyclePayments(
+  db: PrismaTx,
+  userId: string,
+  cardId: string,
+  cycleIndex: number,
+) {
+  const payments = await db.txn.findMany({
+    where: {userId, cardId, cycleIndex, kind: 'settlement'},
+    select: {amount: true, installments: true, reserveApplied: true},
+  });
+  return {
+    paid: round2(payments.reduce((sum, p) => sum - Number(p.amount), 0)),
+    reserveApplied: round2(payments.reduce((sum, p) => sum + Number(p.reserveApplied), 0)),
+    months: payments.reduce((sum, p) => sum + p.installments, 0),
+  };
+}
+
 /**
  * The single choke point (catalog §2.2): keeps each card's "{card} payment"
  * debt bill in step with its due day and with the live balance, no matter
- * which code path moved it. What the bill asks for is `cardPaymentDue` —
+ * which code path moved it. What the bill asks for is `remainingCardDue` —
  * one installment of any term plan, plus the card's own rule on the rest.
  */
 export async function syncCardBill(db: PrismaTx, userId: string, cardId: string): Promise<void> {
@@ -36,7 +54,16 @@ export async function syncCardBill(db: PrismaTx, userId: string, cardId: string)
     return;
   }
 
-  const amount = cardPaymentDue(cardMathFields(card), existing ? Number(existing.amount) : null);
+  const fields = cardMathFields(card);
+  if (existing?.paid) {
+    await db.bill.update({
+      where: {id: existing.id},
+      data: {name: `${card.name} payment`, dueDate: nextDueDate(card.dueDay, new Date())},
+    });
+    return;
+  }
+  const {cycleIndex} = await db.profile.findUniqueOrThrow({where: {userId}});
+  const amount = remainingCardDue(fields, await cyclePayments(db, userId, cardId, cycleIndex));
 
   const dueDate = nextDueDate(card.dueDay, new Date());
   if (existing) {
@@ -45,12 +72,7 @@ export async function syncCardBill(db: PrismaTx, userId: string, cardId: string)
       data: {
         name: `${card.name} payment`,
         dueDate,
-        // A paid bill is a record of a payment that happened, not a forecast.
-        // Restating its amount rewrote history: undo reverses `bill.amount`,
-        // so a pay-in-full card whose payment zeroed the balance had its bill
-        // rewritten to $0 and could not be undone at all (#106). Payday
-        // resets `paid` for every bill, so the freeze lasts one cycle.
-        ...(existing.paid ? {} : {amount}),
+        amount,
       },
     });
   } else {

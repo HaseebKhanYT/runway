@@ -1,6 +1,7 @@
 import type {Bill} from '@runway/shared';
 import {describe, expect, it} from 'vitest';
-import {canDeleteBill} from '../src/lib/bill-actions';
+import {ApiError} from '../src/lib/api-error';
+import {canDeleteBill, undoFailure} from '../src/lib/bill-actions';
 
 function makeBill(partial: Partial<Bill>): Bill {
   return {
@@ -48,4 +49,15 @@ describe('canDeleteBill', () => {
     const bill = makeBill({name: 'Spotify', kind: 'subscription', amount: 11.99});
     expect(canDeleteBill(bill)).toBe(true);
   });
+});
+it('explains how to recover when another payment must be reversed first', () => {
+  expect(
+    undoFailure(
+      new ApiError('rejected', '/undo', {
+        status: 409,
+        body: JSON.stringify({error: 'Undo the later payment first'}),
+      }),
+    ),
+  ).toBe('Undo the later payment first');
+  expect(undoFailure(new Error())).toContain('Refresh');
 });

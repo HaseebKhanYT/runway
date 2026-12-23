@@ -1,4 +1,5 @@
 import {prisma} from '../lib/db';
+import {lockProfile} from './ledger';
 import {syncCardBill} from './card-bill-sync';
 
 /** Lock a cash-crunch plan (catalog §2.2): pause goals, advance on a card. */
@@ -9,6 +10,7 @@ export async function lockCrunchPlan(
   advance: number | null | undefined,
 ): Promise<void> {
   await prisma.$transaction(async (tx) => {
+    const {cycleIndex} = await lockProfile(tx, userId);
     if (pausedGoalIds.length > 0) {
       await tx.goal.updateMany({
         where: {userId, id: {in: pausedGoalIds}},
@@ -29,10 +31,12 @@ export async function lockCrunchPlan(
         await tx.txn.create({
           data: {
             userId,
+            cycleIndex,
             label: `Advance from ${card.name}`,
             amount: advance,
             cat: 'Income',
             postedAt: new Date(),
+            sourceId: card.id,
             src: card.name,
             cardId: card.id,
           },

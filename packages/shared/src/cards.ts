@@ -157,6 +157,58 @@ export function cardPaymentSplit(c: CardPaymentFields, amount: number): CardPaym
   };
 }
 
+type PaymentCard = CardPaymentFields & Pick<Card, 'purchaseReserve'>;
+
+/** Split revolving principal before applying the minimum: purchases are already funded. */
+export function cardObligations(card: PaymentCard) {
+  const plan = planPrincipal(card);
+  const installment = Math.min(plan, Math.max(0, card.planInstallment));
+  const purchases = Math.max(0, Math.min(round2(card.balance - plan), card.purchaseReserve ?? 0));
+  const old = Math.max(0, round2(card.balance - plan - purchases));
+  const minimum = card.payInFull ? old : Math.min(old, card.minPay ?? minPaymentGuess(old));
+  return {installment, purchases, old, minimum};
+}
+
+/** Both the planner and the API price the unpaid part of the same occurrence. */
+export function remainingCardDue(card: CardPaymentFields, cycle?: Card['cyclePayments']) {
+  const {paid = 0, months = 0} = cycle ?? {};
+  const basis = {
+    ...card,
+    balance: round2(card.balance + paid),
+    planMonthsLeft: card.planMonthsLeft + months,
+  };
+  return Math.max(0, Math.min(card.balance, round2(cardPaymentDue(basis, null) - paid)));
+}
+
+/** Allocate only this payment's incremental share. Past acceleration must not
+ * retroactively cover purchases posted after the payment. */
+export function cardAllocation(card: PaymentCard, cycle: Card['cyclePayments'], amount: number) {
+  const {paid = 0, months = 0, reserveApplied: released = 0} = cycle ?? {};
+  const basis = {
+    ...card,
+    balance: round2(card.balance + paid),
+    planMonthsLeft: card.planMonthsLeft + months,
+    purchaseReserve: round2((card.purchaseReserve ?? 0) + released),
+  };
+  const {minimum, installment, purchases, old} = cardObligations(basis);
+  const prior = round2(paid - released);
+  const required = round2(minimum + installment);
+  const excess = Math.max(0, round2(amount - Math.max(0, required - prior)));
+  const availableReserve = Math.max(0, round2(purchases - released));
+  const reserveApplied = Math.min(excess, availableReserve);
+  const principal = round2(prior + amount - reserveApplied);
+  // The first installment precedes purchases; only additional principal can
+  // retire more months. Keep the same cents/short-final-month rules as split.
+  const split = cardPaymentSplit({...basis, payInFull: false, minPay: minimum}, principal);
+  return {
+    reserveApplied,
+    remainingReserve: round2(availableReserve - reserveApplied),
+    installments: Math.max(0, split.installments - months),
+    extraCapacity: round2(old - minimum),
+    extraPaid: Math.max(0, round2(principal - required)),
+  };
+}
+
 interface RewardRule {
   pattern: RegExp;
   rewards: CardReward[];

@@ -33,7 +33,7 @@ export function ModalHost({state}: {state: AppState}) {
                 key={key}
                 state={state}
                 categoryId={p.categoryId as string | undefined}
-                returnTo={p.returnTo as 'add' | undefined}
+                onCreated={p.onCreated as ((id: string) => void) | undefined}
               />
             );
           case 'accounts':

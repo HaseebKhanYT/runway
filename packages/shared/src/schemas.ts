@@ -50,6 +50,7 @@ export const billCreateSchema = z.object({
   kind: z.enum(['survival', 'subscription', 'debt']),
   dueDay: z.number().int().min(1).max(31),
   cycle: z.enum(['monthly', 'yearly']).default('monthly'),
+  categoryId: z.string().min(1).nullable().optional(),
   payFrom: z.string().nullable().optional(),
 });
 
@@ -60,12 +61,13 @@ export const billPatchSchema = z
     kind: z.enum(['survival', 'subscription', 'debt']),
     dueDay: z.number().int().min(1).max(31),
     cycle: z.enum(['monthly', 'yearly']),
+    categoryId: z.string().min(1).nullable(),
     payFrom: z.string().nullable(),
   })
   .partial();
 
 export const categoryUpsertSchema = z.object({
-  name: z.string().min(1).max(80),
+  name: z.string().trim().min(1).max(80),
   budget: money.nonnegative(),
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
 });
@@ -91,6 +93,7 @@ export const goalPatchSchema = z
   .partial();
 
 export const cardUpsertSchema = z.object({
+  extraPay: money.nonnegative().max(9999999999.99).optional(),
   name: z.string().min(1).max(120),
   apr: z.number().min(0).max(99),
   limit: money.positive(),
@@ -104,17 +107,21 @@ export const cardUpsertSchema = z.object({
 });
 
 export const payBillSchema = z.object({
+  categoryId: z.string().min(1).nullable().optional(),
   /** 'checking' | account id | card id. */
   source: z.string().min(1),
 });
 
 export const paydayConfirmSchema = z.object({
+  expectedCycle: z.number().int().nonnegative().optional(),
   amount: money.positive(),
 });
 
 export const expenseCreateSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('expense'),
+    requestId: z.string().min(1).max(100).optional(),
+    categoryId: z.string().min(1).optional(),
     amount: money.positive(),
     category: z.string().min(1),
     source: z.string().min(1).default('checking'),
@@ -197,7 +204,7 @@ const onboardingCompleteFields = z.object({
   ),
   cats: z.array(
     z.object({
-      name: z.string().min(1).max(80),
+      name: z.string().trim().min(1).max(80),
       budget: money.nonnegative(),
     }),
   ),
@@ -211,13 +218,31 @@ const onboardingCompleteFields = z.object({
  * decides what the runway is computed from.
  */
 export const onboardingCompleteSchema = onboardingCompleteFields.superRefine((body, ctx) => {
+  const used = new Set(['uncategorized']);
+  body.cats.forEach(({name}, i) => {
+    const key = name.trim().toLowerCase();
+    if (used.has(key))
+      ctx.addIssue({
+        code: 'custom',
+        path: ['cats', i, 'name'],
+        message: 'Choose a unique category name',
+      });
+    used.add(key);
+  });
   const problem = nextPayProblem(body.nextPay, body.cadence, new Date());
   if (problem) ctx.addIssue({code: z.ZodIssueCode.custom, path: ['nextPay'], message: problem});
 });
 
-export const txnCategoryPatchSchema = z.object({
-  category: z.string().min(1),
+export const refundSchema = z.object({
+  amount: money.positive().multipleOf(0.01),
+  requestId: z.string().min(1).max(100),
 });
+export const txnCategoryPatchSchema = z
+  .object({
+    categoryId: z.string().min(1).optional(),
+    category: z.string().trim().min(1).optional(),
+  })
+  .refine((v) => !!(v.categoryId || v.category));
 
 export const cardLogPaymentSchema = z.object({
   amount: money.positive(),

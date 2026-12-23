@@ -89,3 +89,38 @@ describe('computeCrunch', () => {
     expect(crunch.billLine).toBe('Your set-asides put you under for this cycle');
   });
 });
+it('never suggests borrowing for an unfunded category', () => {
+  const state = demoData(TODAY);
+  state.bills = [];
+  state.goals = [];
+  state.cards = [];
+  state.profile.cadence = 'monthly';
+  state.profile.primaryBalance = 100;
+  state.cats = [{...state.cats[0]!, budget: 150, spent: 0}];
+  const c = computeCrunch(
+    state,
+    computeRunway(state, TODAY),
+    {pausedGoalIds: [], cardId: null},
+    TODAY,
+  );
+  expect(c.on).toBe(false);
+  expect(c.billLine).toContain('$50.00 plan gap');
+});
+it('names card purchases before goals', () => {
+  const state = demoData(TODAY);
+  state.bills = [];
+  state.goals = [];
+  state.cards = [];
+  state.profile.cadence = 'monthly';
+  state.profile.primaryBalance = 100;
+  state.cats = [{...state.cats[0]!, budget: 150, spent: 0}];
+  state.cards = [{...demoData(TODAY).cards[0]!, balance: 120, purchaseReserve: 120}];
+  const c = computeCrunch(
+    state,
+    computeRunway(state, TODAY),
+    {pausedGoalIds: [], cardId: null},
+    TODAY,
+  );
+  expect(c.shortfall).toBe(20);
+  expect(c.billLine).toContain('card purchases');
+});

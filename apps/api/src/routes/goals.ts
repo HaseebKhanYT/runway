@@ -2,6 +2,7 @@ import {zValidator} from '@hono/zod-validator';
 import {goalCreateSchema, goalPatchSchema, setAsideSchema} from '@runway/shared';
 import {Hono} from 'hono';
 import {prisma} from '../lib/db';
+import {lockProfile} from '../services/ledger';
 import {parseIsoDateUtc} from '../lib/dates';
 import {loadState} from '../services/app-state';
 import {setAsideForGoal} from '../services/set-aside';
@@ -32,9 +33,10 @@ goalsRoutes.patch('/goals/:id', zValidator('json', goalPatchSchema), async (c) =
 
 goalsRoutes.delete('/goals/:id', async (c) => {
   const userId = c.get('userId');
-  const goal = await prisma.goal.findFirst({where: {id: c.req.param('id'), userId}});
-  if (!goal) return c.json({error: 'Not found'}, 404);
-  await prisma.$transaction(async (tx) => {
+  const deleted = await prisma.$transaction(async (tx) => {
+    const {cycleIndex} = await lockProfile(tx, userId);
+    const goal = await tx.goal.findFirst({where: {id: c.req.param('id'), userId}});
+    if (!goal) return false;
     // Deleting a goal returns its saved money to the balance (catalog §3.5).
     await tx.profile.update({
       where: {userId},
@@ -44,16 +46,20 @@ goalsRoutes.delete('/goals/:id', async (c) => {
       await tx.txn.create({
         data: {
           userId,
+          cycleIndex,
           label: `Returned from ${goal.name}`,
           amount: goal.saved,
           cat: 'Income',
           postedAt: new Date(),
+          sourceId: 'checking',
           src: 'Main checking',
         },
       });
     }
     await tx.goal.delete({where: {id: goal.id}});
+    return true;
   });
+  if (!deleted) return c.json({error: 'Not found'}, 404);
   return c.json(await loadState(userId));
 });
 

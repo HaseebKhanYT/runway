@@ -5,6 +5,8 @@ import {Hono} from 'hono';
 import {prisma} from '../lib/db';
 import {syncCardBill} from '../services/card-bill-sync';
 import {loadState} from '../services/app-state';
+import {lockProfile} from '../services/ledger';
+import {undoCardPayment} from '../services/pay-bill';
 import {logCardPayment} from '../services/log-card-payment';
 
 export const cardsRoutes = new Hono();
@@ -19,7 +21,8 @@ function promoEndFromMonths(months: number | null | undefined): Date | null {
 cardsRoutes.post('/cards', zValidator('json', cardUpsertSchema), async (c) => {
   const userId = c.get('userId');
   const {promoMonths, rewards, ...body} = c.req.valid('json');
-  const card = await prisma.$transaction(async (tx) => {
+  await prisma.$transaction(async (tx) => {
+    await lockProfile(tx, userId);
     const created = await tx.card.create({
       data: {
         userId,
@@ -33,9 +36,7 @@ cardsRoutes.post('/cards', zValidator('json', cardUpsertSchema), async (c) => {
       },
     });
     await syncCardBill(tx, userId, created.id);
-    return created;
   });
-  void card;
   return c.json(await loadState(userId));
 });
 
@@ -44,6 +45,7 @@ cardsRoutes.patch('/cards/:id', zValidator('json', cardUpsertSchema.partial()), 
   const id = c.req.param('id');
   const {promoMonths, ...body} = c.req.valid('json');
   await prisma.$transaction(async (tx) => {
+    await lockProfile(tx, userId);
     const existing = await tx.card.findFirst({where: {id, userId}});
     if (!existing) return;
     await tx.card.update({
@@ -51,7 +53,12 @@ cardsRoutes.patch('/cards/:id', zValidator('json', cardUpsertSchema.partial()), 
       data: {
         ...body,
         ...(promoMonths !== undefined ? {promoEnd: promoEndFromMonths(promoMonths)} : {}),
-        ...(body.balance !== undefined ? {balanceUpdatedAt: new Date()} : {}),
+        ...(body.balance !== undefined
+          ? {
+              balanceUpdatedAt: new Date(),
+              purchaseReserve: Math.min(body.balance, Number(existing.purchaseReserve)),
+            }
+          : {}),
       },
     });
     await syncCardBill(tx, userId, id);
@@ -63,6 +70,7 @@ cardsRoutes.delete('/cards/:id', async (c) => {
   const userId = c.get('userId');
   const id = c.req.param('id');
   await prisma.$transaction(async (tx) => {
+    await lockProfile(tx, userId);
     await tx.bill.deleteMany({where: {userId, cardId: id}});
     await tx.card.deleteMany({where: {id, userId}});
   });
@@ -73,5 +81,10 @@ cardsRoutes.post('/cards/:id/log-payment', zValidator('json', cardLogPaymentSche
   const userId = c.get('userId');
   const {amount, source} = c.req.valid('json');
   await logCardPayment(userId, c.req.param('id'), amount, source);
+  return c.json(await loadState(userId));
+});
+cardsRoutes.post('/cards/:id/payments/:paymentId/undo', async (c) => {
+  const userId = c.get('userId');
+  await undoCardPayment(userId, c.req.param('id'), c.req.param('paymentId'));
   return c.json(await loadState(userId));
 });

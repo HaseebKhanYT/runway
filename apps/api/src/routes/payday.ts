@@ -8,7 +8,7 @@ export const paydayRoutes = new Hono();
 
 paydayRoutes.post('/payday/confirm', zValidator('json', paydayConfirmSchema), async (c) => {
   const userId = c.get('userId');
-  const {amount} = c.req.valid('json');
-  await confirmPayday(userId, amount);
+  const {amount, expectedCycle} = c.req.valid('json');
+  await confirmPayday(userId, amount, expectedCycle);
   return c.json(await loadState(userId));
 });
