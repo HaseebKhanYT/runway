@@ -496,3 +496,19 @@ it('does not subtract a paid minimum twice when capping current extra at remaini
   st.bills = [makeBill({amount: 100, paid: true, cardId: card.id})];
   expect(computeRunway(st, TODAY)).toMatchObject({debtPayoff: 100, recurringDebtPayoff: 0});
 });
+it('keeps the full purchase reserve while the first installment is partly paid', () => {
+  const st = budgetState(0, 950);
+  st.cats = [];
+  const card = {
+    ...revolving(),
+    balance: 250,
+    planInstallment: 100,
+    planMonthsLeft: 2,
+    minPay: 25,
+    purchaseReserve: 100,
+    cyclePayments: {paid: 50, months: 0, reserveApplied: 0},
+  };
+  st.cards = [card];
+  st.bills = [makeBill({amount: 75, cardId: card.id})];
+  expect(computeRunway(st, TODAY)).toMatchObject({purchaseReserve: 75, safe: 800});
+});

@@ -62,8 +62,41 @@ export async function loadState(userId: string, db: PrismaTx = prisma): Promise<
       },
     ]),
   );
+  // Only the latest settlement can be undone. Don't fall back to an older
+  // payment when the latest is hidden, purged or owned by Bills.
+  const manualPayments = new Map<string, AppState['cards'][number]['manualPayment']>();
+  if (cards.length && payments.size) {
+    const linked = new Set(bills.map((b) => b.paymentId));
+    const latest = await db.txn.findMany({
+      where: {userId, cycleIndex: profile.cycleIndex, kind: 'settlement'},
+      distinct: ['cardId'],
+      orderBy: [{postedAt: 'desc'}, {id: 'desc'}],
+      select: {id: true, cardId: true, amount: true, postedAt: true, deletedAt: true, purged: true},
+    });
+    for (const p of latest) {
+      if (p.cardId && !p.deletedAt && !p.purged && !linked.has(p.id))
+        manualPayments.set(p.cardId, {
+          id: p.id,
+          amount: -toNumber(p.amount),
+          postedAt: p.postedAt.toISOString(),
+        });
+    }
+  }
   return serializeState(
-    {payments, spent, hiddenSpent, profile, accounts, bills, cats, txns, deletedTxns, goals, cards},
+    {
+      manualPayments,
+      payments,
+      spent,
+      hiddenSpent,
+      profile,
+      accounts,
+      bills,
+      cats,
+      txns,
+      deletedTxns,
+      goals,
+      cards,
+    },
     today,
   );
 }
@@ -90,6 +123,7 @@ function daysFromToday(postedAt: Date, today: Date): number {
 }
 
 interface Rows {
+  manualPayments: Map<string, AppState['cards'][number]['manualPayment']>;
   payments: Map<string | null, AppState['cards'][number]['cyclePayments']>;
   spent: Map<string | null, number>;
   hiddenSpent: Map<string | null, number>;
@@ -146,6 +180,7 @@ function serializeState(rows: Rows, today: Date): AppState {
         dueDate: due,
         cycle: b.cycle as 'monthly' | 'yearly',
         paid: b.paid,
+        canUnpay: b.paid && !!b.paymentId,
         payFrom: b.payFrom,
         cardId: b.cardId,
         oneTime: b.oneTime,
@@ -186,6 +221,7 @@ function serializeState(rows: Rows, today: Date): AppState {
       apr: toNumber(c.apr),
       purchaseReserve: toNumber(c.purchaseReserve),
       cyclePayments: rows.payments.get(c.id),
+      manualPayment: rows.manualPayments.get(c.id),
       extraPay: toNumber(c.extraPay),
       limit: toNumber(c.limit),
       balance: toNumber(c.balance),

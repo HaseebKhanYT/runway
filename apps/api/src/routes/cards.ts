@@ -6,6 +6,7 @@ import {prisma} from '../lib/db';
 import {syncCardBill} from '../services/card-bill-sync';
 import {loadState} from '../services/app-state';
 import {lockProfile} from '../services/ledger';
+import {undoCardPayment} from '../services/pay-bill';
 import {logCardPayment} from '../services/log-card-payment';
 
 export const cardsRoutes = new Hono();
@@ -80,5 +81,10 @@ cardsRoutes.post('/cards/:id/log-payment', zValidator('json', cardLogPaymentSche
   const userId = c.get('userId');
   const {amount, source} = c.req.valid('json');
   await logCardPayment(userId, c.req.param('id'), amount, source);
+  return c.json(await loadState(userId));
+});
+cardsRoutes.post('/cards/:id/payments/:paymentId/undo', async (c) => {
+  const userId = c.get('userId');
+  await undoCardPayment(userId, c.req.param('id'), c.req.param('paymentId'));
   return c.json(await loadState(userId));
 });

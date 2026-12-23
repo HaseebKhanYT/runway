@@ -6,7 +6,7 @@ import {useState, type DragEvent, type TouchEvent} from 'react';
 import {useModals} from '../../../components/modals/modal-context';
 import ui from '../../../components/ui/ui.module.css';
 import {billCategory} from '../../../lib/category-ui';
-import {canDeleteBill} from '../../../lib/bill-actions';
+import {canDeleteBill, undoFailure} from '../../../lib/bill-actions';
 import {useAppState, useFlow} from '../../../lib/queries';
 import {useMedia} from '../../../lib/use-media';
 
@@ -90,7 +90,9 @@ function BillRow({
     SWIPE_ACTION_WIDTH * [canEditBill(bill), canDeleteBill(bill)].filter(Boolean).length;
   const today = new Date();
 
+  const unlinked = bill.paid && !bill.canUnpay;
   const toggle = () => {
+    if (unlinked || unpay.isPending) return;
     if (bill.paid) unpay.mutate();
     else openModal('paySource', {billId: bill.id});
   };
@@ -190,7 +192,14 @@ function BillRow({
       >
         <button
           onClick={toggle}
-          aria-label={bill.paid ? `Unmark ${bill.name}` : `Pay ${bill.name}`}
+          disabled={unlinked || unpay.isPending}
+          aria-label={
+            unlinked
+              ? `${bill.name} paid, original payment unavailable`
+              : bill.paid
+                ? `Unmark ${bill.name}`
+                : `Pay ${bill.name}`
+          }
           onMouseEnter={(e) => (e.currentTarget.style.transform = 'scale(1.12)')}
           onMouseLeave={(e) => (e.currentTarget.style.transform = 'none')}
           style={{
@@ -242,6 +251,8 @@ function BillRow({
           </div>
           <div style={{fontSize: 12, color: 'var(--muted)'}}>
             {bill.paid ? 'paid ✓' : `due ${formatShortDate(daysUntil(bill.dueDate, today), today)}`}
+            {unlinked && <div>Cannot unmark: the original payment is not linked.</div>}
+            {unpay.isError && <div role="alert">{undoFailure(unpay.error)}</div>}
             {category && <div style={{overflowWrap: 'anywhere'}}>Default: {category}</div>}
           </div>
         </div>

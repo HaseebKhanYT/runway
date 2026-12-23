@@ -223,8 +223,11 @@ it is set at all.
 ### Category ledger cutover and rollback
 
 The ledger migration is a **one-way compatibility boundary**. Do not serve
-an older API against the migrated database, even read-only: old readers can
-show purged entries, and old writers omit cycle IDs and payment links.
+an older API against the migrated database, even read-only. The cutover
+renames `Txn` to `LedgerPosting` without a compatibility view, so old
+Activity and restore queries fail rather than exposing purged rows. Keep
+old connections drained: that guard is not a substitute for stopping other
+writes or clearing prepared statements before the migration.
 
 1. Rehearse on a populated staging copy. Put the app in maintenance mode,
    drain all traffic and workers, and disable the previous deployment's

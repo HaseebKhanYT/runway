@@ -1,5 +1,5 @@
 import type {Card as CardRow} from '@prisma/client';
-import {cardPaymentDue, round2, type CardPaymentFields} from '@runway/shared';
+import {remainingCardDue, round2, type CardPaymentFields} from '@runway/shared';
 import type {PrismaTx} from '../lib/db';
 import {nextDueDate} from '../lib/dates';
 
@@ -39,7 +39,7 @@ export async function cyclePayments(
 /**
  * The single choke point (catalog §2.2): keeps each card's "{card} payment"
  * debt bill in step with its due day and with the live balance, no matter
- * which code path moved it. What the bill asks for is `cardPaymentDue` —
+ * which code path moved it. What the bill asks for is `remainingCardDue` —
  * one installment of any term plan, plus the card's own rule on the rest.
  */
 export async function syncCardBill(db: PrismaTx, userId: string, cardId: string): Promise<void> {
@@ -63,13 +63,7 @@ export async function syncCardBill(db: PrismaTx, userId: string, cardId: string)
     return;
   }
   const {cycleIndex} = await db.profile.findUniqueOrThrow({where: {userId}});
-  const {paid, months} = await cyclePayments(db, userId, cardId, cycleIndex);
-  const basis = {
-    ...fields,
-    balance: round2(fields.balance + paid),
-    planMonthsLeft: fields.planMonthsLeft + months,
-  };
-  const amount = Math.max(0, Math.min(fields.balance, round2(cardPaymentDue(basis, null) - paid)));
+  const amount = remainingCardDue(fields, await cyclePayments(db, userId, cardId, cycleIndex));
 
   const dueDate = nextDueDate(card.dueDay, new Date());
   if (existing) {

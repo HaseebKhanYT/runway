@@ -1,3 +1,4 @@
+import {ApiError} from './api-error';
 import type {Bill} from '@runway/shared';
 
 /**
@@ -14,4 +15,15 @@ import type {Bill} from '@runway/shared';
  */
 export function canDeleteBill(bill: Pick<Bill, 'cardId'>): boolean {
   return bill.cardId == null;
+}
+export function undoFailure(error: unknown): string {
+  if (error instanceof ApiError && error.status === 409 && error.body) {
+    try {
+      const {error: message} = JSON.parse(error.body);
+      if (typeof message === 'string' && message) return message;
+    } catch {
+      /* An intermediary may send plain text. */
+    }
+  }
+  return 'Could not confirm the reversal. Refresh before retrying.';
 }

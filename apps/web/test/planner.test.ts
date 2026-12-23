@@ -461,3 +461,14 @@ it('protects budgets without calling a plan gap insolvency', () => {
   expect(summary.covered).toBe(false);
   expect(summary.gapLine).toContain('plan gap');
 });
+it('keeps the already paid portion out of the planner projection', () => {
+  const state = demoData(TODAY);
+  const card = state.cards.find((c) => c.id === 'carda')!;
+  card.cyclePayments = {paid: 50, months: 0, reserveApplied: 0};
+  card.balance -= 50;
+  state.bills.find((b) => b.cardId === card.id)!.amount -= 50;
+  const base = plan({}, () => state);
+  const selected = plan({cardId: card.id}, () => state);
+  expect(selected.financed).toBe(0);
+  expect(selected.projection.safe).toBe(base.projection.safe);
+});

@@ -1,4 +1,4 @@
-import {categoryFor, lockProfile, reject} from './ledger';
+import {categoryFor, lockProfile, nameKey, reject} from './ledger';
 import type {expenseCreateSchema} from '@runway/shared';
 import type {z} from 'zod';
 import {prisma} from '../lib/db';
@@ -20,7 +20,10 @@ export async function logExpense(userId: string, body: ExpenseInput): Promise<vo
             prior.kind !== 'expense' ||
             Number(prior.amount) !== -body.amount ||
             prior.sourceId !== body.source ||
-            (body.categoryId && body.categoryId !== prior.categoryId)
+            prior.label !== (body.note?.trim() || prior.cat) ||
+            (body.categoryId
+              ? body.categoryId !== prior.categoryId
+              : nameKey(body.category) !== nameKey(prior.cat))
           )
             reject('Request already used');
           return;

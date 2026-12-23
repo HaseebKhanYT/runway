@@ -1,5 +1,5 @@
 import {it, expect, vi, afterEach} from 'vitest';
-import {pendingRefund, submitRefund} from '../src/lib/refund-request';
+import {pendingRefund, submitRefund, subscribeRefund} from '../src/lib/refund-request';
 import {ApiError} from '../src/lib/api-error';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -23,8 +23,25 @@ it('restores the exact partial refund after a lost response and retires it only 
   await expect(submitRefund('a', 10, send, original)).rejects.toThrow('Refund already resolved');
   expect(send).toHaveBeenCalledTimes(2);
   expect(pendingRefund('a')).toBeNull();
-  send.mockRejectedValueOnce(new ApiError('rejected', '/refund', {status: 409}));
-  await expect(submitRefund('a', 10, send)).rejects.toThrow();
+  let reject!: (error: Error) => void;
+  send.mockReturnValueOnce(
+    new Promise((_, fail) => {
+      reject = fail;
+    }),
+  );
+  const result = submitRefund('a', 10, send);
+  // A form reopens while the first form's mutation is in flight.
+  let reopened = pendingRefund('a');
+  expect(reopened?.amount).toBe(10);
+  const unsubscribe = subscribeRefund('a', () => {
+    reopened = pendingRefund('a');
+  });
+  reject(new ApiError('rejected', '/refund', {status: 409}));
+  await expect(result).rejects.toThrow();
+  expect(reopened).toBeNull();
+  unsubscribe();
+  await submitRefund('a', 5, send, reopened);
+  expect(send.mock.calls[3][0].amount).toBe(5);
   expect(send.mock.calls[2][0].requestId).not.toBe(original.requestId);
   expect(pendingRefund('a')).toBeNull();
 });

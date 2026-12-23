@@ -54,7 +54,7 @@ function cardCommitments(state: AppState, preBills: Bill[], recurring: Bill[], t
     const extra = Math.min(round2(old - minimum), card.extraPay ?? 0);
     const due = preBills.find((b) => b.cardId === card.id)?.amount ?? 0;
     const allocation = cardAllocation(card, card.cyclePayments, due);
-    purchaseReserve += Math.max(0, round2(purchases - allocation.reserveApplied));
+    purchaseReserve += allocation.remainingReserve;
     const cycleExtra = Math.min(allocation.extraCapacity, card.extraPay ?? 0) / divisor;
     extraNow += Math.max(0, cycleExtra - allocation.extraPaid);
 

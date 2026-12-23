@@ -1,15 +1,15 @@
-import {ApiError} from './api-error';
+import {pendingRequests} from './pending-request';
 
 export interface RefundRequest {
   amount: number;
   requestId: string;
 }
-const key = (id: string) => `runway:refund:${id}`;
-
-export function pendingRefund(id: string): RefundRequest | null {
-  const saved = sessionStorage.getItem(key(id));
-  return saved ? JSON.parse(saved) : null;
-}
+const refunds = pendingRequests<RefundRequest>('refund');
+export const {
+  get: pendingRefund,
+  subscribe: subscribeRefund,
+  usePending: usePendingRefund,
+} = refunds;
 
 // Persist before sending. Replaying the exact request reconciles a lost response
 // even if an unrelated refund changed the purchase's outstanding amount.
@@ -24,17 +24,5 @@ export async function submitRefund(
     throw new Error('Refund already resolved');
   const request = current ?? {amount, requestId: crypto.randomUUID()};
   if (request.amount !== amount) throw new Error('Retry the pending refund first');
-  sessionStorage.setItem(key(id), JSON.stringify(request));
-  try {
-    await send(request);
-  } catch (error) {
-    // Only validation and ledger rejection definitively rule out a posting.
-    if (!(error instanceof ApiError && (error.status === 400 || error.status === 409))) throw error;
-    clear();
-    throw error;
-  }
-  clear();
-  function clear() {
-    if (pendingRefund(id)?.requestId === request.requestId) sessionStorage.removeItem(key(id));
-  }
+  await refunds.submit(id, request, send);
 }

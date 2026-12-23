@@ -1,5 +1,6 @@
 'use client';
 
+import {undoFailure} from '../../../lib/bill-actions';
 import {cardUsage, daysUntil, type AppState, type Card} from '@runway/shared';
 import {formatMoney} from '../../../lib/format';
 import {useState} from 'react';
@@ -71,6 +72,9 @@ function CardTile({card, state, onEdit}: {card: Card; state: AppState; onEdit: (
     json: {amount: parseFloat(payAmountRaw) || 0, source: paySource},
   }));
 
+  const undo = useFlow<string>((id) => ({path: `/cards/${card.id}/payments/${id}/undo`}));
+  const payment = card.manualPayment;
+  const [armedPayment, setArmedPayment] = useState<string | null>(null);
   const paymentBill = state.bills.find((b) => b.cardId === card.id);
   const line = cardLine(card, paymentBill, today);
   const {pct, overEighty} = cardUsage(card);
@@ -278,6 +282,30 @@ function CardTile({card, state, onEdit}: {card: Card; state: AppState; onEdit: (
         >
           Log payment
         </button>
+      )}
+      {payment && !paying && (
+        <div style={{fontSize: 13}}>
+          <button
+            className={ui.btnGhost}
+            disabled={undo.isPending || logPayment.isPending}
+            onClick={() => {
+              if (armedPayment !== payment.id) {
+                setArmedPayment(payment.id);
+                return;
+              }
+              undo.mutate(payment.id, {onSettled: () => setArmedPayment(null)});
+            }}
+          >
+            {armedPayment === payment.id ? 'Confirm undo' : 'Undo last payment'} ·{' '}
+            {formatMoney(payment.amount)} · {new Date(payment.postedAt).toLocaleDateString()}
+          </button>
+          {armedPayment === payment.id && (
+            <button disabled={undo.isPending} onClick={() => setArmedPayment(null)}>
+              Cancel
+            </button>
+          )}
+          {undo.isError && <div role="alert">{undoFailure(undo.error)}</div>}
+        </div>
       )}
 
       <div

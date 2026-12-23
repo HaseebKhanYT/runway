@@ -1,7 +1,7 @@
 'use client';
 
 import {type AppState, type Txn} from '@runway/shared';
-import {pendingRefund, submitRefund, type RefundRequest} from '../../lib/refund-request';
+import {usePendingRefund, submitRefund, type RefundRequest} from '../../lib/refund-request';
 import {canRefile, refundable} from '../../lib/history';
 import {catHue} from '../../lib/category-colors';
 import {formatShortDate, formatMoney} from '../../lib/format';
@@ -292,8 +292,9 @@ export function ActivityRow({
 }
 function Refund({txn}: {txn: Txn}) {
   const max = refundable(txn);
-  const [pending, setPending] = useState(() => pendingRefund(txn.id));
-  const [amount, setAmount] = useState(() => (pending?.amount ?? max).toFixed(2));
+  const pending = usePendingRefund(txn.id);
+  const [draft, setAmount] = useState(() => max.toFixed(2));
+  const amount = pending?.amount.toFixed(2) ?? draft;
   const refund = useFlow<RefundRequest>((json) => ({
     path: `/transactions/${txn.id}/refund`,
     json,
@@ -308,10 +309,9 @@ function Refund({txn}: {txn: Txn}) {
         onSubmit={(e) => {
           e.preventDefault();
           if (refund.isPending) return;
-          void submitRefund(txn.id, Number(amount), refund.mutateAsync, pending).then(
-            () => setPending(null),
-            () => setPending(pendingRefund(txn.id)),
-          );
+          void submitRefund(txn.id, Number(amount), refund.mutateAsync, pending).catch(() => {
+            // useFlow exposes the error below.
+          });
         }}
       >
         <small>

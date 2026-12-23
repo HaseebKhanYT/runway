@@ -45,6 +45,7 @@ export interface Bill {
   dueDate: string;
   cycle: 'monthly' | 'yearly';
   paid: boolean;
+  canUnpay?: boolean;
   /** 'checking' | account id | card id. */
   payFrom: string | null;
   /** Set when this bill IS a card's payment. */
@@ -113,6 +114,8 @@ export interface CardReward {
 
 export interface Card {
   purchaseReserve?: number;
+  /** Latest visible settlement if it is not the bill confirmation. */
+  manualPayment?: {id: string; amount: number; postedAt: string};
   /** All settlements this cycle, independent of the history preview. */
   cyclePayments?: {paid: number; months: number; reserveApplied: number};
   extraPay?: number;

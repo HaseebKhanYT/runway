@@ -1,5 +1,7 @@
 'use client';
 
+import {useAuth} from '@clerk/nextjs';
+import {submitExpense, usePendingExpense, type ExpenseInput} from '../../lib/expense-request';
 import {categoryFields} from '../../lib/category-ui';
 import {spendingPreview, computeRunway, type AppState} from '@runway/shared';
 import {formatMoney} from '../../lib/format';
@@ -33,29 +35,52 @@ export function AddExpenseModal({
 
   const amount = parseFloat(amountRaw) || 0;
   const cat = state.cats.find((c) => c.id === categoryId);
-  // Keep one key for the lifetime of this form, including network retries.
-  const [requestId] = useState(() => crypto.randomUUID());
-  const save = useFlow<void>(() => ({
-    path: '/expenses',
-    json:
-      mode === 'expense'
-        ? {
-            kind: 'expense',
-            requestId,
-            amount,
-            ...categoryFields(cat!),
-            source,
-            note: note || undefined,
-          }
-        : {kind: 'income', amount, incomeKind, goalId, note: note || undefined},
-  }));
+  const {userId} = useAuth();
+  const pending = usePendingExpense(userId ?? '');
+  const save = useFlow<ExpenseInput>((json) => ({path: '/expenses', json}));
+  const [storageError, setStorageError] = useState(false);
+  const post = (json: ExpenseInput) => save.mutateAsync(json, {onSuccess: closeModal});
+  const expense = (input: Extract<ExpenseInput, {kind: 'expense'}>) => {
+    if (!userId || save.isPending) return;
+    setStorageError(false);
+    void submitExpense(userId, input, post).catch(() => setStorageError(true));
+  };
+
+  // Never rebuild an uncertain submission from live category data or a new draft.
+  if (mode === 'expense' && pending) {
+    const from =
+      pending.source === 'checking'
+        ? state.profile.primaryName
+        : [...state.accounts, ...state.cards].find((item) => item.id === pending.source)?.name;
+    return (
+      <Modal onClose={closeModal}>
+        <ModalTitle title="Pending expense" onClose={closeModal} />
+        <p>
+          {formatMoney(pending.amount)} · {pending.category} · {from ?? 'Original source'}
+        </p>
+        {pending.note && <p style={{overflowWrap: 'anywhere'}}>{pending.note}</p>}
+        {save.isPending ? (
+          <p>Saving…</p>
+        ) : (
+          <p role="alert">Retry this expense to confirm it before adding another.</p>
+        )}
+        <button
+          className={ui.btnAccent}
+          disabled={!userId || save.isPending}
+          onClick={() => expense(pending)}
+        >
+          Retry same expense
+        </button>
+      </Modal>
+    );
+  }
 
   const goal = state.goals.find((g) => g.id === goalId);
   const runway = computeRunway(state, new Date());
   const plan = runway.categories.find((p) => p.id === categoryId);
   const preview = mode === 'expense' && cat?.budget && plan ? spendingPreview(plan, amount) : null;
   const overBudget = preview && preview.over > 0;
-  const disabled = amount <= 0 || save.isPending || (mode === 'expense' && !cat);
+  const disabled = amount <= 0 || save.isPending || (mode === 'expense' && (!cat || !userId));
   const saveLabel =
     amount <= 0
       ? 'Enter an amount'
@@ -75,7 +100,14 @@ export function AddExpenseModal({
 
   const submit = () => {
     if (disabled) return;
-    save.mutate(undefined, {onSuccess: () => closeModal()});
+    if (mode === 'expense') {
+      expense({kind: 'expense', amount, ...categoryFields(cat!), source, note: note || undefined});
+    } else {
+      save.mutate(
+        {kind: 'income', amount, incomeKind, goalId, note: note || undefined},
+        {onSuccess: closeModal},
+      );
+    }
   };
 
   const unfundedGoals = state.goals.filter((g) => g.saved < g.target && !g.paused);
@@ -247,7 +279,9 @@ export function AddExpenseModal({
           </div>
         )}
         {mode === 'expense' && !cat && <div role="alert">Choose a category.</div>}
-        {save.isError && <div role="alert">Could not save. Check your entries and try again.</div>}
+        {(save.isError || storageError) && (
+          <div role="alert">Could not save. Check your entries and try again.</div>
+        )}
         <button
           style={{overflowWrap: 'anywhere'}}
           className={btnClass}

@@ -121,6 +121,8 @@ it('undo uses the linked settlement, even after edits and the last installment',
   });
   db.txn.findFirst.mockResolvedValueOnce({
     id: 'p',
+    userId: 'u',
+    cycleIndex: 0,
     kind: 'settlement',
     sourceId: 'checking',
     cardId: 'c',

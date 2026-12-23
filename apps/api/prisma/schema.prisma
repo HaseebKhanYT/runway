@@ -85,7 +85,7 @@ model Txn {
   reserveApplied     Decimal   @default(0) @db.Decimal(12, 2)
   installments       Int       @default(0)
   requestId          String?
-  id                 String    @id @default(cuid())
+  id                 String    @id(map: "Txn_pkey") @default(cuid())
   userId             String
   label              String
   amount             Decimal   @db.Decimal(12, 2)
@@ -98,12 +98,13 @@ model Txn {
   // Reserved for the Plaid integration.
   plaidTransactionId String?
 
-  @@unique([userId, requestId])
-  @@index([userId])
-  @@index([userId, deletedAt])
-  @@index([userId, cycleIndex, categoryId])
-  @@index([userId, deletedAt, postedAt, id])
-  @@index([userId, originalId])
+  @@unique([userId, requestId], map: "Txn_userId_requestId_key")
+  @@index([userId], map: "Txn_userId_idx")
+  @@index([userId, deletedAt], map: "Txn_userId_deletedAt_idx")
+  @@index([userId, cycleIndex, categoryId], map: "Txn_userId_cycleIndex_categoryId_idx")
+  @@index([userId, deletedAt, postedAt, id], map: "Txn_userId_deletedAt_postedAt_id_idx")
+  @@index([userId, originalId], map: "Txn_userId_originalId_idx")
+  @@map("LedgerPosting")
 }
 
 model Goal {

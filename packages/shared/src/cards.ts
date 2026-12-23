@@ -169,6 +169,17 @@ export function cardObligations(card: PaymentCard) {
   return {installment, purchases, old, minimum};
 }
 
+/** Both the planner and the API price the unpaid part of the same occurrence. */
+export function remainingCardDue(card: CardPaymentFields, cycle?: Card['cyclePayments']) {
+  const {paid = 0, months = 0} = cycle ?? {};
+  const basis = {
+    ...card,
+    balance: round2(card.balance + paid),
+    planMonthsLeft: card.planMonthsLeft + months,
+  };
+  return Math.max(0, Math.min(card.balance, round2(cardPaymentDue(basis, null) - paid)));
+}
+
 /** Allocate only this payment's incremental share. Past acceleration must not
  * retroactively cover purchases posted after the payment. */
 export function cardAllocation(card: PaymentCard, cycle: Card['cyclePayments'], amount: number) {
@@ -183,13 +194,15 @@ export function cardAllocation(card: PaymentCard, cycle: Card['cyclePayments'], 
   const prior = round2(paid - released);
   const required = round2(minimum + installment);
   const excess = Math.max(0, round2(amount - Math.max(0, required - prior)));
-  const reserveApplied = Math.min(excess, Math.max(0, round2(purchases - released)));
+  const availableReserve = Math.max(0, round2(purchases - released));
+  const reserveApplied = Math.min(excess, availableReserve);
   const principal = round2(prior + amount - reserveApplied);
   // The first installment precedes purchases; only additional principal can
   // retire more months. Keep the same cents/short-final-month rules as split.
   const split = cardPaymentSplit({...basis, payInFull: false, minPay: minimum}, principal);
   return {
     reserveApplied,
+    remainingReserve: round2(availableReserve - reserveApplied),
     installments: Math.max(0, split.installments - months),
     extraCapacity: round2(old - minimum),
     extraPaid: Math.max(0, round2(principal - required)),

@@ -1,5 +1,5 @@
 import {
-  cardPaymentDue,
+  remainingCardDue,
   computeRunway,
   cycleDays,
   cyclesPerMonth,
@@ -131,7 +131,7 @@ interface Evaluation {
 /**
  * The state this plan would leave behind, built the same way the server builds
  * it: the card carries the principal and a term, its payment bill is restated
- * by the shared `cardPaymentDue`, paused wishes stop asking for money, and the
+ * by the shared `remainingCardDue`, paused wishes stop asking for money, and the
  * new goal joins the set-asides. Running the real `computeRunway` over this is
  * what makes the projection trustworthy — the planner and the runway cannot
  * drift apart, because there is only one calculation.
@@ -159,8 +159,8 @@ function projectState(
 
   const projectedCard = cards.find((c) => c.id === card?.id);
   const bills = state.bills.map((b) =>
-    projectedCard && b.cardId === projectedCard.id
-      ? {...b, amount: cardPaymentDue(projectedCard, b.amount)}
+    projectedCard && !b.paid && b.cardId === projectedCard.id
+      ? {...b, amount: remainingCardDue(projectedCard, projectedCard.cyclePayments)}
       : b,
   );
 

@@ -1,13 +1,18 @@
 import {randomUUID} from 'node:crypto';
 import {computeRunway} from '@runway/shared';
 import {afterEach, beforeEach, expect, it} from 'vitest';
+import {app} from '../src/app';
 import {prisma} from '../src/lib/db';
 import {loadState} from '../src/services/app-state';
 import {syncCardBill} from '../src/services/card-bill-sync';
 import {logCardPayment} from '../src/services/log-card-payment';
 import {payBill, unpayBill} from '../src/services/pay-bill';
 
+process.env.DEV_AUTH_BYPASS = '1';
 let userId: string;
+function post(path: string) {
+  return app.request(path, {method: 'POST', headers: {'x-dev-user': userId}});
+}
 beforeEach(async () => {
   userId = randomUUID();
   await prisma.profile.create({
@@ -111,4 +116,58 @@ it('serializes a migrated null category only for ordinary bills', async () => {
   const {bills} = await loadState(userId);
   expect(bills.find((b) => !b.cardId)?.categoryId).toBe(category.id);
   expect(bills.find((b) => b.cardId)?.categoryId).toBeNull();
+});
+it('undoes a purchase without reversing an independent old-debt minimum', async () => {
+  const {id} = await card();
+  const bill = await prisma.bill.create({
+    data: {userId, name: 'Phone', kind: 'survival', amount: 120, dueDate: new Date()},
+  });
+  await payBill(userId, bill.id, id);
+  await logCardPayment(userId, id, 100, 'checking');
+  await unpayBill(userId, bill.id);
+  expect(await loadState(userId)).toMatchObject({
+    profile: {primaryBalance: 900},
+    cards: [{balance: 900, purchaseReserve: 0, cyclePayments: {paid: 100}}],
+  });
+});
+it('targets the latest manual payment outside the preview without clearing the bill link', async () => {
+  const {id, billId} = await card(100, 0, 2);
+  await payBill(userId, billId, 'checking');
+  const {paymentId} = await prisma.bill.findUniqueOrThrow({where: {id: billId}});
+  await logCardPayment(userId, id, 150, 'checking');
+  const followUp = await prisma.txn.findFirstOrThrow({where: {userId, id: {not: paymentId!}}});
+  await prisma.txn.createMany({
+    data: Array.from({length: 21}, () => ({
+      userId,
+      label: 'later',
+      cat: 'other',
+      postedAt: new Date(Date.now() + 1000),
+      amount: 0,
+    })),
+  });
+  const before = await loadState(userId);
+  expect(before.cards[0].manualPayment).toMatchObject({id: followUp.id, amount: 150});
+  const undo = (target: string) => post(`/cards/${id}/payments/${target}/undo`);
+  expect((await undo(paymentId!)).status).toBe(409);
+  expect((await undo(followUp.id)).status).toBe(200);
+  expect((await undo(followUp.id)).status).toBe(409);
+  expect(await loadState(userId)).toMatchObject({
+    profile: {primaryBalance: 850},
+    cards: [{balance: 850, purchaseReserve: 100, planMonthsLeft: 1}],
+    bills: [{paid: true}],
+  });
+  await unpayBill(userId, billId);
+  expect(await loadState(userId)).toMatchObject({
+    profile: {primaryBalance: 1000},
+    cards: [{balance: 1000, purchaseReserve: 100, planMonthsLeft: 2}],
+  });
+});
+it('reports a missing payment link instead of silently accepting Unmark', async () => {
+  const bill = await prisma.bill.create({
+    data: {userId, name: 'Old bill', amount: 20, paid: true, dueDate: new Date(), kind: 'survival'},
+  });
+  expect((await post(`/bills/${bill.id}/unpay`)).status).toBe(409);
+  const state = await loadState(userId);
+  expect(state.bills[0]).toMatchObject({paid: true, canUnpay: false});
+  expect(state.profile.primaryBalance).toBe(1000);
 });
